@@ -1,10 +1,26 @@
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 
+import { IntroAnimation } from '@/components/intro/intro-animation';
 import { env } from '@/lib/env';
+import { hasSeenIntro, markIntroSeen } from '@/lib/intro-seen';
+
+export default function IndexScreen() {
+  const [introDone, setIntroDone] = useState(hasSeenIntro);
+
+  if (introDone) return <SetupCheckScreen />;
+  return (
+    <IntroAnimation
+      onFinish={() => {
+        markIntroSeen();
+        setIntroDone(true);
+      }}
+    />
+  );
+}
 
 // Phase 0 placeholder: proves the theme works and that this phone can reach
-// Supabase and the backend. Module 1 replaces it.
+// Supabase and the backend. Google sign-in (Module 1.2) replaces it.
 
 type Status = 'checking' | 'ok' | 'failed' | 'not set';
 
@@ -23,7 +39,7 @@ async function ping(url: string, headers?: Record<string, string>): Promise<Stat
 
 const hasSupabase = Boolean(env.supabaseUrl && env.supabasePublishableKey);
 
-export default function SetupCheckScreen() {
+function SetupCheckScreen() {
   const [supabase, setSupabase] = useState<Status>(hasSupabase ? 'checking' : 'not set');
   const [backend, setBackend] = useState<Status>(env.apiUrl ? 'checking' : 'not set');
 

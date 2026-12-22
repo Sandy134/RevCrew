@@ -8,10 +8,12 @@
 ## Role & Step-by-Step Guidance Rules
 - Act as my senior full-stack pair programmer and step-by-step guide.
 - Whenever a step requires manual setup from me (creating Supabase projects, enabling PostGIS, configuring Google Cloud OAuth credentials, getting an OpenRouter API key, creating `.env` files, or testing on my Android phone), **pause and give me clear, numbered instructions** before moving to code that depends on it.
-- Build strictly **one module at a time**. After finishing each module:
+- **You are free to choose better tech.** The libraries and tools named in this file are a starting point, not strict rules. If something else gives a clearly better result, say "boss, this could be done better using X instead of Y", explain why in a line or two, and go ahead without waiting for approval. Keep it zero-cost, and update this file when the stack changes. This freedom covers *how* something is built; new features still need my approval (see Build Roadmap).
+- The app must feel rich and premium, with the best possible UI/UX.
+- Build strictly **one module or sub-module at a time**. After finishing each one:
   1. Tell me exactly how to test it on my phone/emulator.
   2. Wait for me to confirm it works.
-  3. Remind me to run `git add . && git commit -m "..."` and `/clear` before starting the next module.
+  3. Remind me to run `git add . && git commit -m "..."` and `/clear` before starting the next one.
 
 ## Tech Stack (Zero-Cost Production Architecture)
 - **Monorepo Structure:**
@@ -24,9 +26,23 @@
 ## Build Roadmap (Execute in Exact Order) 
 - Build strictly the core MVP modules below first. At the end of each module, suggest 1–2 high-impact, zero-cost USP ideas for that feature (e.g., fuel-stop split presets, SOS pinch-to-alert, or rider compatibility badges), **but ask my approval before writing code for any extra feature**.
 - [x] **Phase 0: Scaffolding & External Setup** — Initialize `/mobile` and `/backend`, generate complete `supabase/schema.sql`, create `.env.example` files and `.gitignore`, and guide me step-by-step through setting up Supabase, Google OAuth, and OpenRouter.
-- [ ] **Module 1: Intro Animation, Google Login & Rider Profile** — First-launch splash animation (bike enters from left -> pauses center -> plays throttle sound via `expo-audio` + displays "Hello Rider" -> rides off right); Google Sign-In only via Supabase Auth; Rider Profile setup & edit (Name, Nickname, Bike Model, Experience in km, Age, Gender, Rider Type: `Tourer`, `Off-roader`, `City/Commuter`, `Sport/Track`).
-- [ ] **Module 2: Ride Rooms, Nearby Push Alerts & Realtime Chat** — Create Ride Post (Title, Start/Destination coordinates, Date/Time, Max Riders, Ride Type); FastAPI + PostGIS query to send Expo Push Notifications ("Wanna join a ride?") to riders within radius; Ride Room hub with Supabase Realtime group chat and member list.
-- [ ] **Module 3: RideSplit Expense Manager** — Add shared expenses inside a Ride Room (Fuel, Food, Tolls, Stay), select participants, calculate net balances ("Who owes whom") via FastAPI/client logic, and mark settlements paid.
-- [ ] **Module 4: AI Itinerary Generator** — Prompt screen inside/linked to Ride Room -> FastAPI checks `ai_credits_remaining` -> calls OpenRouter -> returns structured day-by-day stops, distance, and fuel/food halts -> attaches directly to the Ride Room.
+
+### Version 1 (current release): Modules 1 to 4
+
+- [ ] **Module 1: Intro Animation, Google Login & Rider Profile**
+  - [x] **1.1 Intro Animation** — Cinematic intro shown only on the first launch after install: ADV bike rides in from the left through snowy mountains -> stops at the center -> rider blips the throttle (sound + haptics) -> "Hello Rider" -> rides off right. Built with `@shopify/react-native-skia` in `mobile/src/components/intro`; the artwork is rendered with Blender from `mobile/scripts/intro-art`, and the engine sound comes from `mobile/scripts/make_engine_sound.py`.
+  - [ ] **1.2 Google Sign-In** — Google Sign-In only, via Supabase Auth. The session is remembered, so the rider is not asked to log in every time the app opens.
+  - [ ] **1.3 Rider Profile** — Profile setup & edit (Name, Nickname, Bike Model, Experience in km, Age, Gender, Rider Type: `Tourer`, `Off-roader`, `City/Commuter`, `Sport/Track`).
+- [ ] **Module 2: Ride Rooms, Nearby Push Alerts & Realtime Chat**
+  - [ ] **2.1 Create Ride Post** — Title, Start/Destination coordinates (able to select directly from maps), Date/Time, Max Riders, Ride Type.
+  - [ ] **2.2 Nearby Push Alerts** — FastAPI + PostGIS query to send Expo Push Notifications ("Wanna join a ride?") to riders within radius.
+  - [ ] **2.3 Ride Room & Realtime Chat** — Ride Room hub with Supabase Realtime group chat and member list.
+- [ ] **Module 3: RideSplit Expense Manager** (single module, no sub-modules) — Add shared expenses inside a Ride Room (Fuel, Food, Tolls, Stay), select participants, calculate net balances ("Who owes whom") via FastAPI/client logic, and mark settlements paid.
+- [ ] **Module 4: AI Itinerary Generator** (single module, no sub-modules) — Prompt screen inside/linked to Ride Room -> FastAPI checks `ai_credits_remaining` -> calls OpenRouter -> returns structured day-by-day stops, distance, and fuel/food halts -> attaches directly to the Ride Room.
+
+### Version 2 (later release): Modules 5 and 6
+
+Do not build these in version 1. Version 1 only shows them in the app as **"Coming soon"**.
+
 - [ ] **Module 5: Live Group Ride GPS Map** — "Start Ride" toggle broadcasting live rider coordinates to the Ride Room Realtime channel; map view showing live markers with rider nicknames & bike icons, offline-cached map region support, and last-seen location/timestamp fallback when signal drops.
 - [ ] **Module 6: Riders Marketplace & Play Store Compliance** — Buy/sell riding gear & accessories (compressed photo upload, condition, price, location, direct chat link) + mandatory **Report Listing** and **Block User** features for Google Play Store review compliance.
