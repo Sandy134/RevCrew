@@ -1,0 +1,33 @@
+# Secrets: every .env file except the templates
+.env
+.env.*
+!.env.example
+google-services.json
+*service-account*.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Node / Expo (see also mobile/.gitignore)
+node_modules/
+.expo/
+dist/
+
+# Supabase CLI
+supabase/.temp/
+supabase/.branches/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.claude/settings.local.json

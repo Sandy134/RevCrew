@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "RevCrew",
+    "slug": "revcrew",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "revcrew",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0D0F12",
+    "platforms": [
+      "android",
+      "ios",
+      "web"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.revcrew.app",
+      "icon": "./assets/expo.icon"
+    },
+    "android": {
+      "package": "com.revcrew.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0D0F12",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0D0F12",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 76
+        }
+      ],
+      "expo-asset"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

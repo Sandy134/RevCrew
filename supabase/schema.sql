@@ -1,0 +1,885 @@
+-- =============================================================================
+-- RevCrew - complete database schema (all modules)
+--
+-- Run ONCE on a fresh Supabase project: SQL Editor -> New query -> paste -> Run.
+-- It is a single transaction: if anything fails, nothing is applied.
+--
+-- Security model
+--   * Every table has RLS on. `anon` (signed out) can read nothing.
+--   * GRANTs decide which operations/columns a signed-in rider may touch at all;
+--     RLS policies decide which rows.
+--   * Things a client must never do directly (spend AI credits, look up riders'
+--     push tokens) are functions only the backend's secret key can call.
+-- =============================================================================
+
+begin;
+
+create extension if not exists postgis with schema extensions;
+
+-- Helpers used by RLS policies. This schema is not exposed through the REST API.
+create schema if not exists private;
+grant usage on schema private to authenticated, service_role;
+
+-- =============================================================================
+-- 1. Types
+-- =============================================================================
+
+create type public.rider_type as enum ('tourer', 'off_roader', 'city_commuter', 'sport_track');
+create type public.gender as enum ('male', 'female', 'non_binary', 'prefer_not_to_say');
+create type public.ride_type as enum ('touring', 'off_road', 'city', 'sport_track');
+create type public.ride_status as enum ('open', 'active', 'completed', 'cancelled');
+create type public.ride_role as enum ('host', 'member');
+create type public.expense_category as enum ('fuel', 'food', 'tolls', 'stay', 'other');
+create type public.listing_category as enum ('helmet', 'riding_gear', 'luggage', 'parts', 'accessories', 'other');
+create type public.listing_condition as enum ('new', 'like_new', 'good', 'fair');
+create type public.listing_status as enum ('active', 'sold', 'removed');
+create type public.report_target as enum ('listing', 'user', 'ride', 'ride_message', 'listing_message');
+create type public.report_reason as enum ('spam', 'scam', 'prohibited_item', 'harassment', 'inappropriate', 'other');
+create type public.report_status as enum ('open', 'reviewed', 'actioned', 'dismissed');
+
+-- =============================================================================
+-- 2. Tables
+-- Coordinates are plain lat/lng columns (easy for the app to read and write);
+-- the PostGIS point used for radius queries is generated from them.
+-- =============================================================================
+
+-- ---------- Module 1: profiles ----------
+
+-- Visible to other signed-in riders. Keep anything sensitive in rider_private.
+create table public.profiles (
+  id             uuid primary key references auth.users (id) on delete cascade,
+  full_name      text check (char_length(full_name) between 1 and 80),
+  nickname       text check (char_length(nickname) between 1 and 30),
+  bike_model     text check (char_length(bike_model) between 1 and 80),
+  experience_km  integer check (experience_km between 0 and 5000000),
+  age            smallint check (age between 18 and 100),
+  gender         public.gender,
+  rider_type     public.rider_type,
+  avatar_url     text,
+  -- Lets the app decide between "profile setup" and "home" after login.
+  is_complete    boolean generated always as (
+                   full_name is not null and nickname is not null and bike_model is not null
+                   and experience_km is not null and age is not null
+                   and gender is not null and rider_type is not null
+                 ) stored,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now()
+);
+
+-- Visible only to the rider themselves (and the backend).
+create table public.rider_private (
+  user_id               uuid primary key references public.profiles (id) on delete cascade,
+  ai_credits_remaining  integer not null default 5 check (ai_credits_remaining >= 0),
+  alerts_enabled        boolean not null default true,
+  alert_radius_km       integer not null default 25 check (alert_radius_km between 1 and 200),
+  lat                   double precision check (lat between -90 and 90),
+  lng                   double precision check (lng between -180 and 180),
+  location_updated_at   timestamptz,
+  location              extensions.geography(point, 4326) generated always as (
+                          extensions.st_setsrid(extensions.st_makepoint(lng, lat), 4326)::extensions.geography
+                        ) stored,
+  check ((lat is null) = (lng is null))
+);
+
+-- ---------- Module 2: rides, members, chat, push ----------
+
+create table public.push_tokens (
+  token       text primary key check (token ~ '^Expo(nent)?PushToken\[.+\]$'),
+  user_id     uuid not null references public.profiles (id) on delete cascade,
+  updated_at  timestamptz not null default now()
+);
+
+create table public.rides (
+  id                uuid primary key default gen_random_uuid(),
+  host_id           uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  title             text not null check (char_length(title) between 3 and 100),
+  description       text check (char_length(description) <= 1000),
+  ride_type         public.ride_type not null,
+  start_name        text not null check (char_length(start_name) between 1 and 200),
+  start_lat         double precision not null check (start_lat between -90 and 90),
+  start_lng         double precision not null check (start_lng between -180 and 180),
+  destination_name  text not null check (char_length(destination_name) between 1 and 200),
+  destination_lat   double precision not null check (destination_lat between -90 and 90),
+  destination_lng   double precision not null check (destination_lng between -180 and 180),
+  starts_at         timestamptz not null,
+  max_riders        smallint not null default 10 check (max_riders between 2 and 100),
+  status            public.ride_status not null default 'open',
+  started_at        timestamptz,
+  ended_at          timestamptz,
+  alerted_at        timestamptz, -- set by the backend so a ride is only ever pushed once
+  start_location    extensions.geography(point, 4326) generated always as (
+                      extensions.st_setsrid(extensions.st_makepoint(start_lng, start_lat), 4326)::extensions.geography
+                    ) stored,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+
+create table public.ride_members (
+  ride_id    uuid not null references public.rides (id) on delete cascade,
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  role       public.ride_role not null default 'member',
+  joined_at  timestamptz not null default now(),
+  primary key (ride_id, user_id)
+);
+
+create table public.ride_messages (
+  id          uuid primary key default gen_random_uuid(),
+  ride_id     uuid not null references public.rides (id) on delete cascade,
+  sender_id   uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  body        text not null check (char_length(btrim(body)) between 1 and 2000),
+  created_at  timestamptz not null default now()
+);
+
+-- ---------- Module 3: RideSplit ----------
+
+create table public.expenses (
+  id           uuid primary key default gen_random_uuid(),
+  ride_id      uuid not null references public.rides (id) on delete cascade,
+  paid_by      uuid not null references public.profiles (id) on delete cascade,
+  created_by   uuid not null references public.profiles (id) on delete cascade,
+  category     public.expense_category not null,
+  description  text check (char_length(description) <= 200),
+  amount       numeric(12, 2) not null check (amount > 0),
+  currency     char(3) not null default 'INR',
+  created_at   timestamptz not null default now()
+);
+
+create table public.expense_splits (
+  expense_id  uuid not null references public.expenses (id) on delete cascade,
+  user_id     uuid not null references public.profiles (id) on delete cascade,
+  share       numeric(12, 2) not null check (share >= 0),
+  primary key (expense_id, user_id)
+);
+
+-- One row = "from_user has paid to_user this much back".
+create table public.settlements (
+  id          uuid primary key default gen_random_uuid(),
+  ride_id     uuid not null references public.rides (id) on delete cascade,
+  from_user   uuid not null references public.profiles (id) on delete cascade,
+  to_user     uuid not null references public.profiles (id) on delete cascade,
+  amount      numeric(12, 2) not null check (amount > 0),
+  created_by  uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  check (from_user <> to_user)
+);
+
+-- ---------- Module 4: AI itineraries (written by the backend only) ----------
+
+create table public.itineraries (
+  id           uuid primary key default gen_random_uuid(),
+  ride_id      uuid references public.rides (id) on delete cascade,
+  created_by   uuid not null references public.profiles (id) on delete cascade,
+  prompt       text not null check (char_length(prompt) <= 2000),
+  content      jsonb not null,
+  model        text not null,
+  tokens_used  integer,
+  created_at   timestamptz not null default now()
+);
+
+-- ---------- Module 5: live GPS ----------
+
+-- Live positions stream over a private Realtime channel; this table only keeps
+-- the latest one per rider for the "last seen" fallback.
+create table public.ride_last_locations (
+  ride_id      uuid not null references public.rides (id) on delete cascade,
+  user_id      uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  lat          double precision not null check (lat between -90 and 90),
+  lng          double precision not null check (lng between -180 and 180),
+  heading      real,
+  speed_mps    real,
+  recorded_at  timestamptz not null default now(),
+  primary key (ride_id, user_id)
+);
+
+-- ---------- Module 6: marketplace, reports, blocks ----------
+
+create table public.listings (
+  id             uuid primary key default gen_random_uuid(),
+  seller_id      uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  title          text not null check (char_length(title) between 3 and 100),
+  description    text check (char_length(description) <= 2000),
+  category       public.listing_category not null,
+  condition      public.listing_condition not null,
+  price          numeric(12, 2) not null check (price >= 0),
+  currency       char(3) not null default 'INR',
+  photo_paths    text[] not null default '{}' check (cardinality(photo_paths) <= 5),
+  location_name  text not null check (char_length(location_name) between 1 and 200),
+  status         public.listing_status not null default 'active',
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now()
+);
+
+create table public.listing_conversations (
+  id          uuid primary key default gen_random_uuid(),
+  listing_id  uuid not null references public.listings (id) on delete cascade,
+  buyer_id    uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  seller_id   uuid not null references public.profiles (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  unique (listing_id, buyer_id),
+  check (buyer_id <> seller_id)
+);
+
+create table public.listing_messages (
+  id               uuid primary key default gen_random_uuid(),
+  conversation_id  uuid not null references public.listing_conversations (id) on delete cascade,
+  sender_id        uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  body             text not null check (char_length(btrim(body)) between 1 and 2000),
+  created_at       timestamptz not null default now()
+);
+
+-- target_id has no foreign key on purpose: a report must survive the reported
+-- content being deleted.
+create table public.reports (
+  id           uuid primary key default gen_random_uuid(),
+  reporter_id  uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  target_type  public.report_target not null,
+  target_id    uuid not null,
+  reason       public.report_reason not null,
+  details      text check (char_length(details) <= 1000),
+  status       public.report_status not null default 'open',
+  created_at   timestamptz not null default now(),
+  unique (reporter_id, target_type, target_id)
+);
+
+create table public.user_blocks (
+  blocker_id  uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  blocked_id  uuid not null references public.profiles (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  primary key (blocker_id, blocked_id),
+  check (blocker_id <> blocked_id)
+);
+
+-- =============================================================================
+-- 3. Indexes (primary keys and unique constraints are already indexed)
+-- =============================================================================
+
+create index rider_private_location_idx on public.rider_private using gist (location);
+create index push_tokens_user_idx on public.push_tokens (user_id);
+create index rides_start_location_idx on public.rides using gist (start_location);
+create index rides_status_starts_idx on public.rides (status, starts_at);
+create index rides_host_idx on public.rides (host_id);
+create index ride_members_user_idx on public.ride_members (user_id);
+create index ride_messages_ride_idx on public.ride_messages (ride_id, created_at desc);
+create index expenses_ride_idx on public.expenses (ride_id, created_at desc);
+create index expense_splits_user_idx on public.expense_splits (user_id);
+create index settlements_ride_idx on public.settlements (ride_id);
+create index itineraries_ride_idx on public.itineraries (ride_id);
+create index itineraries_creator_idx on public.itineraries (created_by);
+create index listings_status_idx on public.listings (status, created_at desc);
+create index listings_seller_idx on public.listings (seller_id);
+create index listing_conversations_buyer_idx on public.listing_conversations (buyer_id);
+create index listing_conversations_seller_idx on public.listing_conversations (seller_id);
+create index listing_messages_conversation_idx on public.listing_messages (conversation_id, created_at desc);
+create index reports_status_idx on public.reports (status, created_at);
+create index user_blocks_blocked_idx on public.user_blocks (blocked_id);
+
+-- =============================================================================
+-- 4. Policy helpers
+-- SECURITY DEFINER so they can read membership/blocks without re-triggering RLS
+-- (a policy on ride_members that queried ride_members would recurse forever).
+-- =============================================================================
+
+create function private.is_ride_member(p_ride_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.ride_members
+    where ride_id = p_ride_id and user_id = (select auth.uid())
+  );
+$$;
+
+create function private.is_ride_host(p_ride_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.rides
+    where id = p_ride_id and host_id = (select auth.uid())
+  );
+$$;
+
+create function private.user_in_ride(p_ride_id uuid, p_user_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.ride_members
+    where ride_id = p_ride_id and user_id = p_user_id
+  );
+$$;
+
+create function private.is_ride_active(p_ride_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.rides where id = p_ride_id and status = 'active');
+$$;
+
+-- True if either rider has blocked the other.
+create function private.is_blocked_with(p_other uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.user_blocks
+    where (blocker_id = (select auth.uid()) and blocked_id = p_other)
+       or (blocker_id = p_other and blocked_id = (select auth.uid()))
+  );
+$$;
+
+-- Realtime channels are named ride:<ride id> or ride:<ride id>:<suffix>.
+create function private.can_use_ride_topic(p_topic text)
+returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_topic is null
+     or p_topic !~ '^ride:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(:[a-z_]+)?$' then
+    return false;
+  end if;
+  return private.is_ride_member(substr(p_topic, 6, 36)::uuid);
+end;
+$$;
+
+-- =============================================================================
+-- 5. Triggers
+-- =============================================================================
+
+create function private.touch_updated_at()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+create trigger profiles_touch before update on public.profiles
+  for each row execute function private.touch_updated_at();
+create trigger rides_touch before update on public.rides
+  for each row execute function private.touch_updated_at();
+create trigger listings_touch before update on public.listings
+  for each row execute function private.touch_updated_at();
+
+-- Every new Google sign-in gets an (incomplete) profile and 5 AI credits.
+create function private.handle_new_user()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.profiles (id, full_name, avatar_url)
+  values (
+    new.id,
+    nullif(left(btrim(coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', '')), 80), ''),
+    new.raw_user_meta_data ->> 'avatar_url'
+  );
+  insert into public.rider_private (user_id) values (new.id);
+  return new;
+end;
+$$;
+
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function private.handle_new_user();
+
+-- The host is automatically the first member of their ride.
+create function private.add_host_as_member()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.ride_members (ride_id, user_id, role) values (new.id, new.host_id, 'host');
+  return new;
+end;
+$$;
+
+create trigger rides_add_host after insert on public.rides
+  for each row execute function private.add_host_as_member();
+
+-- Keep ride status transitions sane and stamp start/end times.
+create function private.guard_ride_update()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status <> old.status then
+    if not (
+      (old.status = 'open' and new.status in ('active', 'cancelled'))
+      or (old.status = 'active' and new.status = 'completed')
+    ) then
+      raise exception 'Ride cannot go from % to %', old.status, new.status using errcode = 'P0001';
+    end if;
+    if new.status = 'active' then
+      new.started_at := now();
+    else
+      new.ended_at := now();
+    end if;
+  end if;
+
+  if new.max_riders < old.max_riders
+     and new.max_riders < (select count(*) from public.ride_members where ride_id = new.id) then
+    raise exception 'More riders than that have already joined' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger rides_guard before update on public.rides
+  for each row execute function private.guard_ride_update();
+
+-- =============================================================================
+-- 6. Functions the app calls (supabase.rpc)
+-- =============================================================================
+
+-- Joining goes through here so two people cannot race for the last spot.
+create function public.join_ride(p_ride_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_ride public.rides;
+begin
+  if auth.uid() is null then
+    raise exception 'Not signed in' using errcode = '42501';
+  end if;
+
+  select * into v_ride from public.rides where id = p_ride_id for update;
+
+  if not found or private.is_blocked_with(v_ride.host_id) then
+    raise exception 'Ride not found' using errcode = 'P0002';
+  end if;
+  if private.is_ride_member(p_ride_id) then
+    return;
+  end if;
+  if v_ride.status not in ('open', 'active') then
+    raise exception 'This ride is closed' using errcode = 'P0001';
+  end if;
+  if (select count(*) from public.ride_members where ride_id = p_ride_id) >= v_ride.max_riders then
+    raise exception 'This ride is full' using errcode = 'P0001';
+  end if;
+
+  insert into public.ride_members (ride_id, user_id) values (p_ride_id, auth.uid());
+end;
+$$;
+
+-- A phone's push token follows whoever is signed in on it, hence the upsert
+-- across users (which RLS would otherwise forbid).
+create function public.register_push_token(p_token text)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Not signed in' using errcode = '42501';
+  end if;
+  insert into public.push_tokens (token, user_id) values (p_token, auth.uid())
+  on conflict (token) do update set user_id = excluded.user_id, updated_at = now();
+end;
+$$;
+
+-- Upcoming open rides starting near a point. SECURITY INVOKER: RLS still applies.
+create function public.nearby_rides(
+  p_lat double precision, p_lng double precision, p_radius_km double precision default 50
+)
+returns table (ride_id uuid, distance_km double precision)
+language sql stable set search_path = '' as $$
+  with here as (
+    select extensions.st_setsrid(extensions.st_makepoint(p_lng, p_lat), 4326)::extensions.geography as point
+  )
+  select r.id, extensions.st_distance(r.start_location, here.point) / 1000
+  from public.rides r, here
+  where r.status = 'open'
+    and r.starts_at > now()
+    and extensions.st_dwithin(r.start_location, here.point, least(p_radius_km, 500) * 1000)
+  order by 2
+  limit 100;
+$$;
+
+-- Saves an expense and its splits together. Omit p_shares for an equal split;
+-- leftover paise go to the first participants so the shares always add up.
+create function public.add_expense(
+  p_ride_id       uuid,
+  p_paid_by       uuid,
+  p_category      public.expense_category,
+  p_amount        numeric,
+  p_participants  uuid[],
+  p_description   text default null,
+  p_shares        numeric[] default null
+)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_id      uuid;
+  v_amount  numeric := round(p_amount, 2);
+  v_count   integer := cardinality(p_participants);
+  v_base    numeric;
+  v_extra   integer;
+begin
+  if not private.is_ride_member(p_ride_id) then
+    raise exception 'You are not in this ride' using errcode = '42501';
+  end if;
+  if coalesce(v_count, 0) = 0 then
+    raise exception 'Pick at least one participant' using errcode = 'P0001';
+  end if;
+  if not private.user_in_ride(p_ride_id, p_paid_by)
+     or exists (select 1 from unnest(p_participants) u where not private.user_in_ride(p_ride_id, u)) then
+    raise exception 'Everyone in the split must be in the ride' using errcode = 'P0001';
+  end if;
+  if p_shares is not null
+     and (cardinality(p_shares) <> v_count
+          or (select sum(round(s, 2)) from unnest(p_shares) s) is distinct from v_amount) then
+    raise exception 'Shares must add up to the total' using errcode = 'P0001';
+  end if;
+
+  insert into public.expenses (ride_id, paid_by, created_by, category, description, amount)
+  values (p_ride_id, p_paid_by, auth.uid(), p_category, p_description, v_amount)
+  returning id into v_id;
+
+  v_base  := trunc(v_amount / v_count, 2);
+  v_extra := ((v_amount - v_base * v_count) * 100)::integer;
+
+  insert into public.expense_splits (expense_id, user_id, share)
+  select v_id, p.user_id,
+         case when p_shares is not null then round(p_shares[p.n], 2)
+              else v_base + case when p.n <= v_extra then 0.01 else 0 end
+         end
+  from unnest(p_participants) with ordinality as p (user_id, n);
+
+  return v_id;
+end;
+$$;
+
+-- Net position per rider: positive = is owed money, negative = owes money.
+create function public.ride_balances(p_ride_id uuid)
+returns table (user_id uuid, net numeric)
+language sql stable set search_path = '' as $$
+  select t.user_id, sum(t.delta)
+  from (
+    select e.paid_by as user_id, e.amount as delta
+      from public.expenses e where e.ride_id = p_ride_id
+    union all
+    select s.user_id, -s.share
+      from public.expense_splits s join public.expenses e on e.id = s.expense_id
+      where e.ride_id = p_ride_id
+    union all
+    select st.from_user, st.amount from public.settlements st where st.ride_id = p_ride_id
+    union all
+    select st.to_user, -st.amount from public.settlements st where st.ride_id = p_ride_id
+  ) t
+  group by t.user_id;
+$$;
+
+-- =============================================================================
+-- 7. Functions only the backend may call (secret key / service_role)
+-- =============================================================================
+
+-- Who should get "Wanna join a ride?" for this ride.
+create function public.push_targets_for_ride(p_ride_id uuid, p_radius_km double precision default 25)
+returns table (user_id uuid, token text, distance_km double precision)
+language sql stable security definer set search_path = '' as $$
+  select rp.user_id, pt.token, extensions.st_distance(rp.location, r.start_location) / 1000
+  from public.rides r
+  join public.rider_private rp
+    on extensions.st_dwithin(rp.location, r.start_location, p_radius_km * 1000)
+   and extensions.st_dwithin(rp.location, r.start_location, rp.alert_radius_km * 1000.0)
+  join public.push_tokens pt on pt.user_id = rp.user_id
+  where r.id = p_ride_id
+    and r.status = 'open'
+    and rp.alerts_enabled
+    and rp.location_updated_at > now() - interval '30 days'
+    and not exists (
+      select 1 from public.ride_members m where m.ride_id = r.id and m.user_id = rp.user_id
+    )
+    and not exists (
+      select 1 from public.user_blocks b
+      where (b.blocker_id = rp.user_id and b.blocked_id = r.host_id)
+         or (b.blocker_id = r.host_id and b.blocked_id = rp.user_id)
+    );
+$$;
+
+-- Atomically takes one credit. Returns credits left, or NULL if there were none.
+create function public.consume_ai_credit(p_user_id uuid)
+returns integer language sql security definer set search_path = '' as $$
+  update public.rider_private
+  set ai_credits_remaining = ai_credits_remaining - 1
+  where user_id = p_user_id and ai_credits_remaining > 0
+  returning ai_credits_remaining;
+$$;
+
+-- Gives the credit back when the AI call fails.
+create function public.refund_ai_credit(p_user_id uuid)
+returns integer language sql security definer set search_path = '' as $$
+  update public.rider_private
+  set ai_credits_remaining = ai_credits_remaining + 1
+  where user_id = p_user_id
+  returning ai_credits_remaining;
+$$;
+
+-- =============================================================================
+-- 8. Grants: start from nothing, then allow exactly what the app needs
+-- =============================================================================
+
+revoke all on all tables in schema public from anon, authenticated;
+revoke execute on all functions in schema public from public, anon, authenticated;
+revoke execute on all functions in schema private from public;
+
+grant usage on schema public to authenticated, service_role;
+grant all on all tables in schema public to service_role;
+grant execute on all functions in schema public to service_role;
+grant execute on all functions in schema private to authenticated, service_role;
+
+grant select on public.profiles to authenticated;
+grant update (full_name, nickname, bike_model, experience_km, age, gender, rider_type, avatar_url)
+  on public.profiles to authenticated;
+
+grant select on public.rider_private to authenticated;
+-- ai_credits_remaining is deliberately missing from this list.
+grant update (alerts_enabled, alert_radius_km, lat, lng, location_updated_at)
+  on public.rider_private to authenticated;
+
+grant select, delete on public.push_tokens to authenticated;
+
+grant select on public.rides to authenticated;
+grant insert (title, description, ride_type, start_name, start_lat, start_lng,
+              destination_name, destination_lat, destination_lng, starts_at, max_riders)
+  on public.rides to authenticated;
+grant update (title, description, ride_type, start_name, start_lat, start_lng,
+              destination_name, destination_lat, destination_lng, starts_at, max_riders, status)
+  on public.rides to authenticated;
+
+grant select, delete on public.ride_members to authenticated;
+grant select, delete on public.ride_messages to authenticated;
+grant insert (ride_id, body) on public.ride_messages to authenticated;
+
+grant select, delete on public.expenses to authenticated;
+grant select on public.expense_splits to authenticated;
+grant select, delete on public.settlements to authenticated;
+grant insert (ride_id, from_user, to_user, amount) on public.settlements to authenticated;
+
+grant select, delete on public.itineraries to authenticated;
+
+grant select, insert, update, delete on public.ride_last_locations to authenticated;
+
+grant select, delete on public.listings to authenticated;
+grant insert (title, description, category, condition, price, photo_paths, location_name)
+  on public.listings to authenticated;
+grant update (title, description, category, condition, price, photo_paths, location_name, status)
+  on public.listings to authenticated;
+
+grant select on public.listing_conversations to authenticated;
+grant insert (listing_id, seller_id) on public.listing_conversations to authenticated;
+grant select on public.listing_messages to authenticated;
+grant insert (conversation_id, body) on public.listing_messages to authenticated;
+
+grant select on public.reports to authenticated;
+grant insert (target_type, target_id, reason, details) on public.reports to authenticated;
+
+grant select, delete on public.user_blocks to authenticated;
+grant insert (blocked_id) on public.user_blocks to authenticated;
+
+grant execute on function
+  public.join_ride(uuid),
+  public.register_push_token(text),
+  public.nearby_rides(double precision, double precision, double precision),
+  public.add_expense(uuid, uuid, public.expense_category, numeric, uuid[], text, numeric[]),
+  public.ride_balances(uuid)
+to authenticated;
+
+-- =============================================================================
+-- 9. Row Level Security
+-- =============================================================================
+
+alter table public.profiles              enable row level security;
+alter table public.rider_private         enable row level security;
+alter table public.push_tokens           enable row level security;
+alter table public.rides                 enable row level security;
+alter table public.ride_members          enable row level security;
+alter table public.ride_messages         enable row level security;
+alter table public.expenses              enable row level security;
+alter table public.expense_splits        enable row level security;
+alter table public.settlements           enable row level security;
+alter table public.itineraries           enable row level security;
+alter table public.ride_last_locations   enable row level security;
+alter table public.listings              enable row level security;
+alter table public.listing_conversations enable row level security;
+alter table public.listing_messages      enable row level security;
+alter table public.reports               enable row level security;
+alter table public.user_blocks           enable row level security;
+
+-- profiles
+create policy "read profiles" on public.profiles for select to authenticated
+  using (id = (select auth.uid()) or not private.is_blocked_with(id));
+create policy "edit own profile" on public.profiles for update to authenticated
+  using (id = (select auth.uid())) with check (id = (select auth.uid()));
+
+-- rider_private
+create policy "read own private data" on public.rider_private for select to authenticated
+  using (user_id = (select auth.uid()));
+create policy "edit own private data" on public.rider_private for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
+-- push_tokens (inserted through register_push_token)
+create policy "read own tokens" on public.push_tokens for select to authenticated
+  using (user_id = (select auth.uid()));
+create policy "delete own tokens" on public.push_tokens for delete to authenticated
+  using (user_id = (select auth.uid()));
+
+-- rides: anyone signed in can browse open rides; other states are members-only
+create policy "read rides" on public.rides for select to authenticated
+  using (
+    host_id = (select auth.uid())
+    or private.is_ride_member(id)
+    or (status = 'open' and not private.is_blocked_with(host_id))
+  );
+create policy "host creates ride" on public.rides for insert to authenticated
+  with check (host_id = (select auth.uid()) and status = 'open');
+create policy "host edits ride" on public.rides for update to authenticated
+  using (host_id = (select auth.uid())) with check (host_id = (select auth.uid()));
+
+-- ride_members (inserted through join_ride)
+create policy "read ride members" on public.ride_members for select to authenticated
+  using (
+    private.is_ride_member(ride_id)
+    or exists (select 1 from public.rides r where r.id = ride_id) -- i.e. a ride you can see
+  );
+create policy "leave ride or host removes member" on public.ride_members for delete to authenticated
+  using (
+    role = 'member'
+    and (user_id = (select auth.uid()) or private.is_ride_host(ride_id))
+  );
+
+-- ride_messages
+create policy "members read chat" on public.ride_messages for select to authenticated
+  using (private.is_ride_member(ride_id) and not private.is_blocked_with(sender_id));
+create policy "members send chat" on public.ride_messages for insert to authenticated
+  with check (sender_id = (select auth.uid()) and private.is_ride_member(ride_id));
+create policy "delete own chat message" on public.ride_messages for delete to authenticated
+  using (sender_id = (select auth.uid()));
+
+-- expenses (inserted through add_expense)
+create policy "members read expenses" on public.expenses for select to authenticated
+  using (private.is_ride_member(ride_id));
+create policy "creator or host deletes expense" on public.expenses for delete to authenticated
+  using (
+    private.is_ride_member(ride_id)
+    and (created_by = (select auth.uid()) or private.is_ride_host(ride_id))
+  );
+create policy "members read splits" on public.expense_splits for select to authenticated
+  using (exists (
+    select 1 from public.expenses e where e.id = expense_id and private.is_ride_member(e.ride_id)
+  ));
+
+-- settlements: only the two people involved can record or undo one
+create policy "members read settlements" on public.settlements for select to authenticated
+  using (private.is_ride_member(ride_id));
+create policy "payer or payee records settlement" on public.settlements for insert to authenticated
+  with check (
+    created_by = (select auth.uid())
+    and (select auth.uid()) in (from_user, to_user)
+    and private.user_in_ride(ride_id, from_user)
+    and private.user_in_ride(ride_id, to_user)
+  );
+create policy "creator deletes settlement" on public.settlements for delete to authenticated
+  using (created_by = (select auth.uid()));
+
+-- itineraries (inserted by the backend)
+create policy "read own or ride itineraries" on public.itineraries for select to authenticated
+  using (created_by = (select auth.uid()) or (ride_id is not null and private.is_ride_member(ride_id)));
+create policy "delete own itinerary" on public.itineraries for delete to authenticated
+  using (created_by = (select auth.uid()));
+
+-- ride_last_locations: share only while the ride is running
+create policy "members read last locations" on public.ride_last_locations for select to authenticated
+  using (private.is_ride_member(ride_id));
+create policy "share own location" on public.ride_last_locations for insert to authenticated
+  with check (
+    user_id = (select auth.uid())
+    and private.is_ride_member(ride_id) and private.is_ride_active(ride_id)
+  );
+create policy "update own location" on public.ride_last_locations for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and private.is_ride_member(ride_id) and private.is_ride_active(ride_id)
+  );
+create policy "remove own location" on public.ride_last_locations for delete to authenticated
+  using (user_id = (select auth.uid()));
+
+-- listings
+create policy "read listings" on public.listings for select to authenticated
+  using (
+    seller_id = (select auth.uid())
+    or (status in ('active', 'sold') and not private.is_blocked_with(seller_id))
+  );
+create policy "create own listing" on public.listings for insert to authenticated
+  with check (seller_id = (select auth.uid()));
+-- A listing the backend/moderator marked 'removed' cannot be revived by the seller.
+create policy "edit own listing" on public.listings for update to authenticated
+  using (seller_id = (select auth.uid()) and status <> 'removed')
+  with check (seller_id = (select auth.uid()));
+create policy "delete own listing" on public.listings for delete to authenticated
+  using (seller_id = (select auth.uid()));
+
+-- listing chat
+create policy "read own conversations" on public.listing_conversations for select to authenticated
+  using ((select auth.uid()) in (buyer_id, seller_id));
+create policy "buyer starts conversation" on public.listing_conversations for insert to authenticated
+  with check (
+    buyer_id = (select auth.uid())
+    and not private.is_blocked_with(seller_id)
+    and exists (
+      select 1 from public.listings l
+      where l.id = listing_conversations.listing_id
+        and l.seller_id = listing_conversations.seller_id
+        and l.status = 'active'
+    )
+  );
+create policy "read own listing messages" on public.listing_messages for select to authenticated
+  using (exists (
+    select 1 from public.listing_conversations c
+    where c.id = conversation_id and (select auth.uid()) in (c.buyer_id, c.seller_id)
+  ));
+create policy "send listing message" on public.listing_messages for insert to authenticated
+  with check (
+    sender_id = (select auth.uid())
+    and exists (
+      select 1 from public.listing_conversations c
+      where c.id = conversation_id
+        and (select auth.uid()) in (c.buyer_id, c.seller_id)
+        and not private.is_blocked_with(
+          case when c.buyer_id = (select auth.uid()) then c.seller_id else c.buyer_id end
+        )
+    )
+  );
+
+-- reports (reviewed in the Supabase dashboard)
+create policy "read own reports" on public.reports for select to authenticated
+  using (reporter_id = (select auth.uid()));
+create policy "create report" on public.reports for insert to authenticated
+  with check (reporter_id = (select auth.uid()));
+
+-- user_blocks
+create policy "read own blocks" on public.user_blocks for select to authenticated
+  using (blocker_id = (select auth.uid()));
+create policy "block a user" on public.user_blocks for insert to authenticated
+  with check (blocker_id = (select auth.uid()));
+create policy "unblock a user" on public.user_blocks for delete to authenticated
+  using (blocker_id = (select auth.uid()));
+
+-- =============================================================================
+-- 10. Realtime
+-- =============================================================================
+
+-- Row changes pushed to the app (RLS above still filters who receives what).
+alter publication supabase_realtime add table
+  public.ride_messages, public.ride_members, public.rides, public.listing_messages;
+
+-- Live GPS: private broadcast/presence channels, ride members only.
+create policy "ride members receive on ride channels" on realtime.messages for select to authenticated
+  using (extension in ('broadcast', 'presence') and private.can_use_ride_topic((select realtime.topic())));
+create policy "ride members send on ride channels" on realtime.messages for insert to authenticated
+  with check (extension in ('broadcast', 'presence') and private.can_use_ride_topic((select realtime.topic())));
+
+-- =============================================================================
+-- 11. Storage
+-- Public buckets (images load by URL). Riders can only write inside a folder
+-- named after their own user id, e.g. listing-photos/<user id>/<file>.jpg
+-- =============================================================================
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values
+  ('avatars', 'avatars', true, 1048576, array['image/jpeg', 'image/png', 'image/webp']),
+  ('listing-photos', 'listing-photos', true, 2097152, array['image/jpeg', 'image/png', 'image/webp']);
+
+create policy "read own files" on storage.objects for select to authenticated
+  using (bucket_id in ('avatars', 'listing-photos')
+         and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "upload own files" on storage.objects for insert to authenticated
+  with check (bucket_id in ('avatars', 'listing-photos')
+              and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "replace own files" on storage.objects for update to authenticated
+  using (bucket_id in ('avatars', 'listing-photos')
+         and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id in ('avatars', 'listing-photos')
+              and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "delete own files" on storage.objects for delete to authenticated
+  using (bucket_id in ('avatars', 'listing-photos')
+         and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+commit;

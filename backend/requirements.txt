@@ -1,0 +1,8 @@
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+supabase==2.34.3
+langchain==1.7.1
+langchain-openai==1.8.11
+exponent-server-sdk==2.2.0
