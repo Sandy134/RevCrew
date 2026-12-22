@@ -27,7 +27,7 @@
 - Build strictly the core MVP modules below first. At the end of each module, suggest 1–2 high-impact, zero-cost USP ideas for that feature (e.g., fuel-stop split presets, SOS pinch-to-alert, or rider compatibility badges), **but ask my approval before writing code for any extra feature**.
 - [x] **Phase 0: Scaffolding & External Setup** — Initialize `/mobile` and `/backend`, generate complete `supabase/schema.sql`, create `.env.example` files and `.gitignore`, and guide me step-by-step through setting up Supabase, Google OAuth, and OpenRouter.
 
-### Version 1 (current release): Modules 1 to 4
+### Version 1 (current release): Modules 1 to 4, then the Release Module
 
 - [ ] **Module 1: Intro Animation, Google Login & Rider Profile**
   - [x] **1.1 Intro Animation** — Cinematic intro shown only on the first launch after install: ADV bike rides in from the left through snowy mountains -> stops at the center -> rider blips the throttle (sound + haptics) -> "Hello Rider" -> rides off right. Built with `@shopify/react-native-skia` in `mobile/src/components/intro`; the artwork is rendered with Blender from `mobile/scripts/intro-art`, and the engine sound comes from `mobile/scripts/make_engine_sound.py`.
@@ -36,13 +36,19 @@
 - [ ] **Module 2: Ride Rooms, Nearby Push Alerts & Realtime Chat**
   - [ ] **2.1 Create Ride Post** — Title, Start/Destination coordinates (able to select directly from maps), Date/Time, Max Riders, Ride Type.
   - [ ] **2.2 Nearby Push Alerts** — FastAPI + PostGIS query to send Expo Push Notifications ("Wanna join a ride?") to riders within radius.
-  - [ ] **2.3 Ride Room & Realtime Chat** — Ride Room hub with Supabase Realtime group chat and member list.
+  - [ ] **2.3 Ride Room & Realtime Chat** — Ride Room hub with Supabase Realtime group chat and member list. Must include **Report** (message, ride, user) and **Block User**, which Google Play requires for apps with user chat; the `reports` and block tables are already in `schema.sql`.
 - [ ] **Module 3: RideSplit Expense Manager** (single module, no sub-modules) — Add shared expenses inside a Ride Room (Fuel, Food, Tolls, Stay), select participants, calculate net balances ("Who owes whom") via FastAPI/client logic, and mark settlements paid.
-- [ ] **Module 4: AI Itinerary Generator** (single module, no sub-modules) — Prompt screen inside/linked to Ride Room -> FastAPI checks `ai_credits_remaining` -> calls OpenRouter -> returns structured day-by-day stops, distance, and fuel/food halts -> attaches directly to the Ride Room.
+- [ ] **Module 4: AI Itinerary Generator** (single module, no sub-modules) — Prompt screen inside/linked to Ride Room -> FastAPI checks `ai_credits_remaining` -> calls OpenRouter -> returns structured day-by-day stops, distance, and fuel/food halts -> attaches directly to the Ride Room. Must include a **Report** button on AI-generated itineraries (Google Play's AI-generated content policy).
+- [ ] **Release Module: Play Store Compliance & Launch** (single module, built last in version 1) — Re-check Google Play's current policies first, as they change. Then:
+  - In the app: Delete Account in settings, links to the Privacy Policy and Terms, Terms accepted before a rider can post or chat, and a clear explanation before asking for location or notification permission.
+  - On the web (free hosting): Privacy Policy, Terms, and an account-deletion request page that works without the app.
+  - Checks: Report and Block work everywhere users can post, only the permissions version 1 needs are requested, and the target API level meets Google's current minimum.
+  - Play Console: Data safety form, content rating, target audience, store listing and screenshots, and a signed release build (AAB).
+  - Closed test: personal developer accounts created after 13 Nov 2023 need at least 12 testers opted in for 14 days in a row before going live.
 
 ### Version 2 (later release): Modules 5 and 6
 
 Do not build these in version 1. Version 1 only shows them in the app as **"Coming soon"**.
 
 - [ ] **Module 5: Live Group Ride GPS Map** — "Start Ride" toggle broadcasting live rider coordinates to the Ride Room Realtime channel; map view showing live markers with rider nicknames & bike icons, offline-cached map region support, and last-seen location/timestamp fallback when signal drops.
-- [ ] **Module 6: Riders Marketplace & Play Store Compliance** — Buy/sell riding gear & accessories (compressed photo upload, condition, price, location, direct chat link) + mandatory **Report Listing** and **Block User** features for Google Play Store review compliance.
+- [ ] **Module 6: Riders Marketplace** — Buy/sell riding gear & accessories (compressed photo upload, condition, price, location, direct chat link) + mandatory **Report Listing** and **Block User** features for Google Play Store review compliance.
