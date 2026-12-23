@@ -1,5 +1,6 @@
 import { DROPPED_PIN, kmBetween, type Place, type Point } from './places';
 import { withTimeout } from './request';
+import type { Profile } from './rider';
 import { encodeLine, type Road } from './roads';
 import { supabase } from './supabase';
 
@@ -38,9 +39,23 @@ export type Ride = RideInfo & {
   id: string;
   host_id: string;
   status: 'open' | 'active' | 'completed' | 'cancelled';
+  /** When it really ended or was cancelled. */
+  ended_at: string | null;
   host: { nickname: string | null } | null;
   crew: { user_id: string }[];
 };
+
+/** What the rest of the crew sees of a rider. */
+export type CrewRider = Pick<Profile, 'nickname' | 'avatar_url' | 'is_founder' | 'bike_model' | 'rider_type' | 'experience_km'>;
+export type CrewMember = {
+  user_id: string;
+  role: 'host' | 'member';
+  joined_at: string;
+  /** Null if they have blocked this rider. */
+  rider: CrewRider | null;
+};
+/** A ride with everything its Ride Room shows. */
+export type Room = Omit<Ride, 'crew'> & { crew: CrewMember[] };
 
 export const RIDE_TYPES: { value: RideType; label: string; about: string; icon: number }[] = [
   { value: 'touring', label: 'Touring', about: 'Highways, views and long stops', icon: require('../../assets/images/icons/tourer.svg') },
@@ -236,6 +251,29 @@ export async function fetchRide(id: string): Promise<Ride | null> {
   return data;
 }
 
+/** Like fetchRide, with the profiles of the crew. The host comes first, then whoever joined first. */
+export async function fetchRoom(id: string): Promise<Room | null> {
+  const { data, error } = await withTimeout((signal) =>
+    supabase
+      .from('rides')
+      .select(
+        `*, host:profiles!rides_host_id_fkey(nickname), crew:ride_members(user_id, role, joined_at,
+         rider:profiles!ride_members_user_id_fkey(nickname, avatar_url, is_founder, bike_model, rider_type, experience_km))`,
+      )
+      .eq('id', id)
+      .abortSignal(signal)
+      .maybeSingle<Room>(),
+  );
+  if (error) throw error;
+  data?.crew.sort((a, b) => Number(b.role === 'host') - Number(a.role === 'host') || (a.joined_at < b.joined_at ? -1 : 1));
+  return data;
+}
+
+type Times = Pick<Ride, 'starts_at' | 'ends_at'>;
+/** The planned end, in milliseconds. */
+export const plannedEnd = ({ starts_at, ends_at }: Times) => (ends_at ? new Date(ends_at).getTime() : new Date(starts_at).getTime() + STILL_SHOWN_MS);
+export const isOver = (ride: Times, now: Date) => plannedEnd(ride) <= now.getTime();
+
 export const isInCrew = (ride: Ride, userId: string) => ride.crew.some(({ user_id }) => user_id === userId);
 
 /** Something the rider can be told as it is, for example "This ride is full". */
@@ -250,6 +288,9 @@ export async function leaveRide(id: string, userId: string) {
   const { error } = await withTimeout((signal) => supabase.from('ride_members').delete().match({ ride_id: id, user_id: userId }).abortSignal(signal));
   if (error) throw error;
 }
+
+/** Only the host can do this. The rider can join again, unless the host blocks them. */
+export const removeRider = leaveRide;
 
 export const updateRide = (id: string, ride: RideInfo) => changeOpenRide(id, ride);
 export const cancelRide = (id: string) => changeOpenRide(id, { status: 'cancelled' });

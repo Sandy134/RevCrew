@@ -1,17 +1,24 @@
 import { notificationAsync, NotificationFeedbackType } from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RoutePreview } from '@/components/map/route-preview';
 import { RideCard } from '@/components/rides/ride-card';
+import { Chat, ChatMessage } from '@/components/room/chat';
+import { CrewList, nameOf } from '@/components/room/crew-list';
+import { SafetySheet, type Subject } from '@/components/room/safety-sheet';
 import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
-import { cancelRide, explain, fetchRide, isInCrew, joinRide, leaveRide, pathOf, toRideDraft, type Ride } from '@/lib/rides';
+import { Segments } from '@/components/ui/segments';
+import { chatClosesAt, type Sender } from '@/lib/chat';
+import { useLive } from '@/lib/live';
+import { cancelRide, explain, fetchRoom, isInCrew, isOver, joinRide, leaveRide, pathOf, removeRider, toRideDraft, type CrewMember, type Ride, type Room } from '@/lib/rides';
 import { decodeLine } from '@/lib/roads';
+import { fetchBlocked } from '@/lib/safety';
 import { useSession } from '@/lib/session';
 import { useFresh } from '@/lib/use-fresh';
 
@@ -20,41 +27,150 @@ const goHome = () => router.dismissTo('/');
 
 const JOINED_MS = 2200;
 
+type Tab = 'chat' | 'crew' | 'ride';
+
+/** The Ride Room: chat, crew and plan for riders who are in, crew and plan for everyone else. */
 export default function RideScreen() {
   const insets = useSafeAreaInsets();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
   const userId = useSession()?.user.id;
   const [justJoined, setJustJoined] = useState(false);
-  const { data: ride, failed, refreshing, refresh } = useFresh(useCallback(() => fetchRide(id), [id]));
+  const load = useCallback(async () => {
+    const [room, blocked] = await Promise.all([fetchRoom(id), fetchBlocked()]);
+    return { room, blocked: blocked.map(({ blocked_id }) => blocked_id) };
+  }, [id]);
+  const { data, failed, refreshing, refresh, reload } = useFresh(load);
+  const room = data?.room;
 
   return (
     <View className="flex-1 bg-asphalt">
-      <View className="w-full max-w-[480px] flex-1 self-center" style={{ paddingTop: insets.top + 16 }}>
-        <View className="flex-row items-center gap-4 px-6 pb-3">
-          <BackButton onPress={goBack} />
-          <Text accessibilityRole="header" className="font-strong text-2xl text-crisp">
-            Ride
-          </Text>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <View className="w-full max-w-[480px] flex-1 self-center" style={{ paddingTop: insets.top + 16 }}>
+          {data && room && userId ? (
+            <RideRoom room={room} userId={userId} blocked={data.blocked} opensChat={tab === 'chat'} onRefresh={reload} onJoined={() => setJustJoined(true)} />
+          ) : (
+            <>
+              <Header title="Ride" />
+              <View className="flex-1 justify-center gap-6 px-6">
+                {failed ? (
+                  <>
+                    <Text className="text-center font-body text-lg text-slate-300">Couldn’t load this ride. Check your connection.</Text>
+                    <Button label="Try again" busy={refreshing} onPress={refresh} />
+                  </>
+                ) : room === null ? (
+                  <Text className="text-center font-body text-lg text-slate-300">This ride isn’t available any more.</Text>
+                ) : (
+                  <ActivityIndicator size="large" color="#FF5A1F" />
+                )}
+              </View>
+            </>
+          )}
         </View>
-        {ride && userId ? (
-          <RideDetails ride={ride} userId={userId} onJoined={() => setJustJoined(true)} />
-        ) : (
-          <View className="flex-1 justify-center gap-6 px-6">
-            {failed ? (
-              <>
-                <Text className="text-center font-body text-lg text-slate-300">Couldn’t load this ride. Check your connection.</Text>
-                <Button label="Try again" busy={refreshing} onPress={refresh} />
-              </>
-            ) : ride === null ? (
-              <Text className="text-center font-body text-lg text-slate-300">This ride isn’t available any more.</Text>
-            ) : (
-              <ActivityIndicator size="large" color="#FF5A1F" />
-            )}
-          </View>
-        )}
-      </View>
-      {justJoined && ride && <Joined title={ride.title} />}
+      </KeyboardAvoidingView>
+      {justJoined && room && <Joined title={room.title} />}
     </View>
+  );
+}
+
+function Header({ title, onReport }: { title: string; onReport?: () => void }) {
+  return (
+    <View className="flex-row items-center gap-4 px-6 pb-3">
+      <BackButton onPress={goBack} />
+      <Text accessibilityRole="header" className="flex-1 font-strong text-2xl text-crisp" numberOfLines={1}>
+        {title}
+      </Text>
+      {onReport && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Report this ride"
+          onPress={onReport}
+          className="h-12 w-12 items-center justify-center rounded-full bg-surface active:opacity-70">
+          <Icon source={require('../../../assets/images/icons/flag.svg')} size={22} color="#94A3B8" />
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+type RoomProps = { room: Room; userId: string; blocked: string[]; opensChat: boolean; onRefresh: () => void; onJoined: () => void };
+
+function RideRoom({ room, userId, blocked, opensChat, onRefresh, onJoined }: RoomProps) {
+  const joined = isInCrew(room, userId);
+  const [chosen, setTab] = useState<Tab>(opensChat ? 'chat' : 'ride');
+  const tab = chosen === 'chat' && !joined ? 'ride' : chosen; // also when the host just removed this rider
+  const [subject, setSubject] = useState<Subject | null>(null);
+  const hosting = room.host_id === userId;
+  const closesAt = chatClosesAt(room);
+  const [openedAt] = useState(() => new Date());
+  const closed = closesAt <= openedAt;
+
+  // Riders joining and leaving, and the host changing or cancelling the ride.
+  useLive(
+    `ride:${room.id}`,
+    [
+      { table: 'ride_members', event: 'INSERT', filter: `ride_id=eq.${room.id}`, onChange: onRefresh },
+      { table: 'rides', event: 'UPDATE', filter: `id=eq.${room.id}`, onChange: onRefresh },
+    ],
+    onRefresh,
+    joined,
+  );
+
+  const openMember = (member: CrewMember) =>
+    setSubject({ target: 'user', id: member.user_id, rider: { id: member.user_id, name: nameOf(member) }, member });
+  /** From the chat, where the sender may have left the ride since. */
+  const openSender = (riderId: string, sender: Sender | null) => {
+    const member = room.crew.find(({ user_id }) => user_id === riderId);
+    openMember(
+      member ?? {
+        user_id: riderId,
+        role: 'member',
+        joined_at: '',
+        rider: sender && { ...sender, bike_model: null, rider_type: null, experience_km: null },
+      },
+    );
+  };
+
+  const removable = hosting && subject?.target !== 'ride' && room.crew.some(({ user_id, role }) => user_id === subject?.rider.id && role === 'member');
+
+  const tabs: { value: Tab; label: string }[] = [
+    { value: 'crew', label: `Crew (${room.crew.length})` },
+    { value: 'ride', label: 'Ride' },
+  ];
+  return (
+    <>
+      <Header
+        title={room.title}
+        onReport={hosting ? undefined : () => setSubject({ target: 'ride', id: room.id, rider: { id: room.host_id, name: room.host?.nickname ?? 'the host' } })}
+      />
+      <View className="px-6 pb-2">
+        <Segments options={joined ? [{ value: 'chat', label: 'Chat' }, ...tabs] : tabs} value={tab} onChange={setTab} />
+      </View>
+      {joined && closed && tab === 'chat' && <ChatMessage title="This chat is closed" about="Messages are deleted 7 days after a ride ends." />}
+      {joined && !closed && (
+        <Chat
+          key={blocked.join()} // blocking changes which messages the database sends, so start again
+          rideId={room.id}
+          userId={userId}
+          crew={room.crew}
+          closesAt={closesAt}
+          visible={tab === 'chat'}
+          onOpenMessage={(message, name) => setSubject({ target: 'ride_message', id: message.id, body: message.body, rider: { id: message.sender_id, name } })}
+          onOpenRider={openSender}
+        />
+      )}
+      {tab === 'crew' && <CrewList room={room} userId={userId} blocked={blocked} onOpen={openMember} />}
+      {tab === 'ride' && <RideDetails ride={room} userId={userId} onJoined={onJoined} />}
+      {subject && (
+        <SafetySheet
+          subject={subject}
+          you={subject.rider.id === userId}
+          blocked={blocked.includes(subject.rider.id)}
+          onRemove={removable ? () => removeRider(room.id, subject.rider.id) : undefined}
+          onClose={() => setSubject(null)}
+          onChange={onRefresh}
+        />
+      )}
+    </>
   );
 }
 
@@ -100,6 +216,7 @@ function RideDetails({ ride, userId, onJoined }: { ride: Ride; userId: string; o
   const open = ride.status === 'open';
   const full = ride.crew.length >= ride.max_riders;
   const started = new Date(ride.starts_at) <= openedAt;
+  const over = isOver(ride, openedAt);
 
   const act = async (action: () => Promise<void>, problem: string, done: () => void) => {
     setBusy(true);
@@ -132,7 +249,7 @@ function RideDetails({ ride, userId, onJoined }: { ride: Ride; userId: string; o
             {notice}
           </Text>
         )}
-        {open && hosting && (
+        {open && hosting && !over && (
           <>
             <Button label="Edit ride" disabled={busy} onPress={() => router.push({ pathname: '/edit-ride', params: { id: ride.id } })} />
             <Button
@@ -143,7 +260,7 @@ function RideDetails({ ride, userId, onJoined }: { ride: Ride; userId: string; o
             />
           </>
         )}
-        {open && !hosting && joined && (
+        {!hosting && joined && (
           <Button label="Leave ride" kind="quiet" busy={busy} onPress={() => confirm('Leave this ride?', 'Someone else can take your spot.', 'Stay', 'Leave', leave)} />
         )}
         {open && !joined && !started && <Button label={full ? 'This ride is full' : 'Join ride'} busy={busy} disabled={full} onPress={join} />}

@@ -32,9 +32,11 @@ export function useFresh<T>(load: () => Promise<T>) {
     }, [load, attempt]),
   );
 
+  /** Loads again without showing it. */
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
   const refresh = () => {
     setRefreshing(true);
-    setAttempt((n) => n + 1);
+    reload();
   };
-  return { data, failed, refreshing, refresh };
+  return { data, failed, refreshing, refresh, reload };
 }

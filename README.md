@@ -68,6 +68,15 @@ A new ride makes the database call the `ride-alert` Edge Function, which sends t
 Expo needs the Firebase service account key: `npx eas-cli@latest credentials -p android` -> Google Service Account.
 If alerts don't arrive, look at the function's logs first, then at `select * from net._http_response order by created desc`.
 
+## Ride Room, reports and blocks
+
+On a project that already exists, run `supabase/migrations/005_ride_room.sql` in the SQL Editor. Chat needs nothing else: Supabase Realtime sends new messages.
+
+Every night at 2:00 am (India), the `delete-old-chats` job deletes the messages of rides that ended more than 7 days ago. See it under Integrations -> Cron.
+
+Reports arrive in Table Editor -> `reports` (`status` = `open`). `evidence` is a copy of the reported message, ride or profile, kept even if the
+original is deleted. Set `status` to `actioned` or `dismissed` when done.
+
 ## Checks
 
 ```powershell

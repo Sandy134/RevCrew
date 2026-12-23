@@ -16,6 +16,7 @@ begin;
 
 create extension if not exists postgis with schema extensions;
 create extension if not exists pg_net with schema extensions; -- lets the database call an Edge Function
+create extension if not exists pg_cron; -- runs jobs on a schedule
 
 -- Helpers used by RLS policies. This schema is not exposed through the REST API.
 create schema if not exists private;
@@ -248,6 +249,7 @@ create table public.reports (
   target_id    uuid not null,
   reason       public.report_reason not null,
   details      text check (char_length(details) <= 1000),
+  evidence     jsonb, -- a copy of what was reported, filled in by private.keep_evidence
   status       public.report_status not null default 'open',
   created_at   timestamptz not null default now(),
   unique (reporter_id, target_type, target_id)
@@ -315,6 +317,24 @@ returns boolean language sql stable security definer set search_path = '' as $$
   );
 $$;
 
+-- When a ride's chat closes and its messages are deleted.
+create function private.chat_closes_at(p_starts_at timestamptz, p_ends_at timestamptz, p_ended_at timestamptz)
+returns timestamptz language sql stable set search_path = '' as $$
+  -- Rides without a planned end count as 12 hours long, like in the app. A ride can also end later than planned.
+  select greatest(coalesce(p_ends_at, p_starts_at + interval '12 hours'), p_ended_at) + interval '7 days';
+$$;
+
+-- A chat needs at least two riders.
+create function private.can_chat(p_ride_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select private.is_ride_member(p_ride_id)
+    and (select count(*) from public.ride_members where ride_id = p_ride_id) >= 2
+    and exists (
+      select 1 from public.rides r
+      where r.id = p_ride_id and now() < private.chat_closes_at(r.starts_at, r.ends_at, r.ended_at)
+    );
+$$;
+
 create function private.is_ride_active(p_ride_id uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.rides where id = p_ride_id and status = 'active');
@@ -327,6 +347,15 @@ returns boolean language sql stable security definer set search_path = '' as $$
     select 1 from public.user_blocks
     where (blocker_id = (select auth.uid()) and blocked_id = p_other)
        or (blocker_id = p_other and blocked_id = (select auth.uid()))
+  );
+$$;
+
+-- True if the other rider has blocked this one.
+create function private.has_blocked_me(p_other uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.user_blocks
+    where blocker_id = p_other and blocked_id = (select auth.uid())
   );
 $$;
 
@@ -391,6 +420,18 @@ $$;
 create trigger rides_add_host after insert on public.rides
   for each row execute function private.add_host_as_member();
 
+-- Realtime can't tell one ride's crew that somebody left or was removed, but it does tell them the ride changed.
+create function private.touch_ride()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.rides set updated_at = now() where id = old.ride_id;
+  return null;
+end;
+$$;
+
+create trigger ride_members_touch_ride after delete on public.ride_members
+  for each row execute function private.touch_ride();
+
 -- Asks the ride-alert Edge Function to tell riders nearby. Runs in the background after the ride is saved, and a
 -- problem here never stops a ride from being posted. Does nothing until the project_url secret exists (see README.md).
 create function private.request_ride_alert()
@@ -444,6 +485,29 @@ $$;
 
 create trigger rides_guard before update on public.rides
   for each row execute function private.guard_ride_update();
+
+-- Reports keep a copy of what was reported, because its owner can change or delete it.
+-- Not SECURITY DEFINER on purpose: riders can read their own reports, so it may only copy what they can see.
+create function private.keep_evidence()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  new.evidence := case new.target_type
+    when 'ride_message' then (select to_jsonb(m) from public.ride_messages m where m.id = new.target_id)
+    when 'ride' then (
+      select jsonb_build_object('host_id', r.host_id, 'title', r.title, 'description', r.description)
+      from public.rides r where r.id = new.target_id
+    )
+    when 'user' then (
+      select jsonb_build_object('nickname', p.nickname, 'full_name', p.full_name, 'avatar_url', p.avatar_url)
+      from public.profiles p where p.id = new.target_id
+    )
+  end;
+  return new;
+end;
+$$;
+
+create trigger reports_keep_evidence before insert on public.reports
+  for each row execute function private.keep_evidence();
 
 -- =============================================================================
 -- 6. Functions the app calls (supabase.rpc)
@@ -645,6 +709,15 @@ returns integer language sql security definer set search_path = '' as $$
   returning ai_credits_remaining;
 $$;
 
+-- Deletes the messages of closed chats every night. Reports keep their own copy.
+create function private.delete_old_chats()
+returns void language sql security definer set search_path = '' as $$
+  delete from public.ride_messages m using public.rides r
+  where r.id = m.ride_id and now() >= private.chat_closes_at(r.starts_at, r.ends_at, r.ended_at);
+$$;
+
+select cron.schedule('delete-old-chats', '30 20 * * *', 'select private.delete_old_chats()'); -- 2:00 am in India
+
 -- =============================================================================
 -- 8. Grants: start from nothing, then allow exactly what the app needs
 -- =============================================================================
@@ -657,6 +730,7 @@ grant usage on schema public to authenticated, service_role;
 grant all on all tables in schema public to service_role;
 grant execute on all functions in schema public to service_role;
 grant execute on all functions in schema private to authenticated, service_role;
+revoke execute on function private.delete_old_chats() from authenticated;
 
 grant select on public.profiles to authenticated;
 grant update (full_name, nickname, bike_model, experience_km, age, gender, rider_type, avatar_url)
@@ -681,7 +755,8 @@ grant update (title, description, ride_type, start_name, start_lat, start_lng,
 
 grant select, delete on public.ride_members to authenticated;
 grant select, delete on public.ride_messages to authenticated;
-grant insert (ride_id, body) on public.ride_messages to authenticated;
+-- The app picks the id, so sending again after a lost answer can't post a message twice.
+grant insert (id, ride_id, body) on public.ride_messages to authenticated;
 
 grant select, delete on public.expenses to authenticated;
 grant select on public.expense_splits to authenticated;
@@ -738,9 +813,9 @@ alter table public.listing_messages      enable row level security;
 alter table public.reports               enable row level security;
 alter table public.user_blocks           enable row level security;
 
--- profiles
+-- profiles: you can still see the name of someone you blocked, to be able to unblock them
 create policy "read profiles" on public.profiles for select to authenticated
-  using (id = (select auth.uid()) or not private.is_blocked_with(id));
+  using (id = (select auth.uid()) or not private.has_blocked_me(id));
 create policy "edit own profile" on public.profiles for update to authenticated
   using (id = (select auth.uid())) with check (id = (select auth.uid()));
 
@@ -784,7 +859,7 @@ create policy "leave ride or host removes member" on public.ride_members for del
 create policy "members read chat" on public.ride_messages for select to authenticated
   using (private.is_ride_member(ride_id) and not private.is_blocked_with(sender_id));
 create policy "members send chat" on public.ride_messages for insert to authenticated
-  with check (sender_id = (select auth.uid()) and private.is_ride_member(ride_id));
+  with check (sender_id = (select auth.uid()) and private.can_chat(ride_id));
 create policy "delete own chat message" on public.ride_messages for delete to authenticated
   using (sender_id = (select auth.uid()));
 

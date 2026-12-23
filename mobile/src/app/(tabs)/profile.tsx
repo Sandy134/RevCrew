@@ -16,6 +16,7 @@ export default function ProfileScreen() {
       <View className="mt-8 gap-3">
         <Button label="Edit profile" onPress={() => router.push('/edit-profile')} />
         <Button label="Ride alerts" kind="quiet" onPress={() => router.push('/ride-alerts')} />
+        <Button label="Blocked riders" kind="quiet" onPress={() => router.push('/blocked-riders')} />
         <Button label="Sign out" kind="quiet" onPress={signOut} />
       </View>
     </TabPage>
