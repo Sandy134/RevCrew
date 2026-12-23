@@ -18,10 +18,11 @@
 ## Tech Stack (Zero-Cost Production Architecture)
 - **Monorepo Structure:**
   - `/mobile`: React Native Expo (TypeScript) + Expo Router + NativeWind (Tailwind CSS) + `react-native-reanimated` + `expo-audio` + `@maplibre/maplibre-react-native` (maps; see Maps below) + `expo-location` + `expo-image-manipulator` + `expo-notifications`. The phone runs RevCrew's own development build (`expo-dev-client`), not Expo Go; rebuild it after adding a native library (steps in `README.md`).
-  - `/backend`: Python FastAPI + Pydantic v2 + `supabase` + `langhchain` (pointed at OpenRouter) + `exponent-server-sdk`. Future scaling should be kept in mind to make it agentic
-  - `/supabase`: `schema.sql` with tables, indexes, PostGIS functions, and Row Level Security (RLS).
+  - `/backend`: Python FastAPI + Pydantic v2 + `supabase` + `langhchain` (pointed at OpenRouter). Future scaling should be kept in mind to make it agentic
+  - `/supabase`: `schema.sql` with tables, indexes, PostGIS functions, and Row Level Security (RLS); `functions/` with Edge Functions.
 - **Database, Auth, Storage & Realtime:** Supabase Free Tier (PostgreSQL + PostGIS, Google OAuth only, Storage with client-side image compression max 1080px / 0.7 quality, Realtime channels for group chat and live GPS).
 - **Maps:** MapLibre with OpenFreeMap tiles and RevCrew's own dark style (`mobile/src/lib/map-style.ts`), and three place-search sources asked at once, because the free ones go down: the phone's geocoder, Photon and Open-Meteo (`mobile/src/lib/places.ts`). Road distance, riding time and route line come from Valhalla's motorcycle routing, then OSRM (`mobile/src/lib/roads.ts`), and are saved on the ride. No API key or billing card, unlike Google Maps. Always show `MapCredit` on a map. `map-view.web.tsx` is only for testing on the PC.
+- **Push alerts:** Supabase Edge Function + Expo Push, not FastAPI, so they work without our own server running. Setup steps are in `README.md`. The phone side is `mobile/src/lib/push.ts`.
 - **Audience:** Indian riders first. Place search covers India only; prefer the simpler, lighter option over worldwide support.
 - **Phone vs PC:** The phone's JavaScript engine (Hermes) lacks some newer functions that browsers have (for example `toSorted`), so passing in a browser is not proof.
 - **Navigation:** Bottom tabs in `mobile/src/app/(tabs)`: Home, Chats (2.3), Planner (Module 4), Market (Module 6), Profile. Tabs whose module isn't built show `ComingSoon`; replace it when building that module.
@@ -39,13 +40,15 @@
   - [x] **1.3 Rider Profile** — Profile setup & edit (Photo, Name, Nickname, Bike brand & model picked from `mobile/src/lib/bikes.ts`, Experience in km, Age, Gender, Rider Type: `Tourer`, `Off-roader`, `City/Commuter`, `Sport/Track`).
 - [ ] **Module 2: Ride Rooms, Nearby Push Alerts & Realtime Chat**
   - [x] **2.1 Create Ride Post** — Title, Start/Destination coordinates (able to select directly from maps), Start and End Date/Time (multi-day trips), stops on the way and round trips that end back at the start, Max Riders, Ride Type. The host can **edit and cancel** the ride. Home lists the rider's own rides and other riders' open rides, which they can join and leave from the ride screen (`mobile/src/app/ride/[id].tsx`, which becomes the Ride Room in 2.3).
-  - [ ] **2.2 Nearby Push Alerts** — FastAPI + PostGIS query to send Expo Push Notifications ("Wanna join a ride?") to riders within radius.
+  - [x] **2.2 Nearby Push Alerts** — A new ride sends "Wanna join a ride?" to riders nearby. Riders pick their own **riding area** (where the bike is, not the phone's GPS), a radius (10 to 100 km, 50 by default) and an on/off switch in `mobile/src/app/ride-alerts.tsx`. The host can send at most 5 alerts a day. No background location.
   - [ ] **2.3 Ride Room & Realtime Chat** — Ride Room hub with Supabase Realtime group chat and member list. Must include **Report** (message, ride, user) and **Block User**, which Google Play requires for apps with user chat; the `reports` and block tables are already in `schema.sql`. Show the **founder badge** (`FounderBadge`, from `profiles.is_founder`) next to the founder's name in the member list and chat, and a **rider compatibility badge** (approved) that compares riding style and experience.
 - [ ] **Module 3: RideSplit Expense Manager** (single module, no sub-modules) — Add shared expenses inside a Ride Room (Fuel, Food, Tolls, Stay), select participants, calculate net balances ("Who owes whom") via FastAPI/client logic, and mark settlements paid.
 - [ ] **Module 4: AI Itinerary Generator** (single module, no sub-modules) — Prompt screen inside/linked to Ride Room -> FastAPI checks `ai_credits_remaining` -> calls OpenRouter -> returns structured day-by-day stops, distance, and fuel/food halts -> attaches directly to the Ride Room. Must include a **Report** button on AI-generated itineraries (Google Play's AI-generated content policy).
 - [ ] **Polish before launch** — Small extras saved for one round after Module 4. Fix bugs in the module they belong to, not here. Confirm the list with me before building:
   - Paste a Google Maps link into the place search, so riders can pick the exact hotel or homestay they booked.
   - Sunrise and sunset times on a ride.
+  - Engine-rev notification sound for ride alerts, like the throttle blip in the intro. Needs an app rebuild, and a new notification channel, because Android doesn't let an existing one change its sound.
+  - Ride reminder: everyone who joined gets an alert the evening before ("Tomorrow, 6:00 am: fuel up and check your tyres").
 - [ ] **Release Module: Play Store Compliance & Launch** (single module, built last in version 1) — Re-check Google Play's current policies first, as they change. Then:
   - In the app: Delete Account in settings, links to the Privacy Policy and Terms, Terms accepted before a rider can post or chat, and a clear explanation before asking for location or notification permission.
   - On the web (free hosting): Privacy Policy, Terms, and an account-deletion request page that works without the app.

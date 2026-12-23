@@ -15,6 +15,7 @@ export default function ProfileScreen() {
       <RiderCard rider={profile} photo={profile.avatar_url} founder={profile.is_founder} />
       <View className="mt-8 gap-3">
         <Button label="Edit profile" onPress={() => router.push('/edit-profile')} />
+        <Button label="Ride alerts" kind="quiet" onPress={() => router.push('/ride-alerts')} />
         <Button label="Sign out" kind="quiet" onPress={signOut} />
       </View>
     </TabPage>

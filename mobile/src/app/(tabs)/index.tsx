@@ -2,9 +2,12 @@ import { router } from 'expo-router';
 import { useCallback, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-native';
 
+import { AlertsPrompt } from '@/components/alerts/alerts-prompt';
 import { RideCard } from '@/components/rides/ride-card';
 import { Button } from '@/components/ui/button';
 import { TabPage } from '@/components/ui/tab-page';
+import { fetchAlertSettings } from '@/lib/alerts';
+import { pushPermission } from '@/lib/push';
 import { fetchMyRides, fetchOpenRides, type Ride } from '@/lib/rides';
 import { useSession } from '@/lib/session';
 import { useFresh } from '@/lib/use-fresh';
@@ -16,8 +19,8 @@ export default function HomeScreen() {
 
 function Home({ userId }: { userId: string }) {
   const load = useCallback(async () => {
-    const [mine, open] = await Promise.all([fetchMyRides(userId), fetchOpenRides(userId)]);
-    return { mine, open };
+    const [mine, open, alertsOff] = await Promise.all([fetchMyRides(userId), fetchOpenRides(userId), needsAlerts(userId).catch(() => false)]);
+    return { mine, open, alertsOff };
   }, [userId]);
   const { data, failed, refreshing, refresh } = useFresh(load);
 
@@ -36,6 +39,7 @@ function Home({ userId }: { userId: string }) {
         {!data && !failed && <ActivityIndicator color="#FF5A1F" className="my-6" />}
         {data && (
           <>
+            {data.alertsOff && <AlertsPrompt />}
             <Section title="Your rides" empty="Nothing planned yet. Plan a ride, or join one below.">
               {data.mine.map((ride) => (
                 <RideLink key={ride.id} ride={ride} userId={userId} />
@@ -51,6 +55,12 @@ function Home({ userId }: { userId: string }) {
       </View>
     </TabPage>
   );
+}
+
+/** True if this rider wants alerts, or never chose, but this phone can't get them yet. */
+async function needsAlerts(userId: string) {
+  const { enabled, area } = await fetchAlertSettings(userId);
+  return enabled && (area === null || (await pushPermission()) !== 'on');
 }
 
 function Section({ title, empty, children }: { title: string; empty: string; children: ReactNode[] }) {

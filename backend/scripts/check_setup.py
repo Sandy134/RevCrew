@@ -110,6 +110,23 @@ def main() -> int:
                 "Database tables exist",
                 f"Run supabase/schema.sql in the SQL Editor (not readable: {', '.join(missing)})",
             )
+            r = get(client, f"{url}/rest/v1/rider_private?select=area_name&limit=1", headers)
+            report(
+                r is not None and r.status_code == 200,
+                "Ride alerts: the database is up to date",
+                "Run supabase/migrations/004_ride_alerts.sql in the SQL Editor",
+            )
+            try:
+                # No ride has this id, so nobody is alerted.
+                nobody = {"ride_id": "00000000-0000-0000-0000-000000000000"}
+                r = client.post(f"{url}/functions/v1/ride-alert", json=nobody)
+            except httpx.HTTPError:
+                r = None
+            report(
+                r is not None and r.status_code == 200,
+                "Ride alerts: the Edge Function answers",
+                "Deploy supabase/functions/ride-alert with Verify JWT off (see README.md)",
+            )
         r = get(client, f"{s.openrouter_base_url}/key", {"Authorization": f"Bearer {openrouter}"})
         report(
             r is not None and r.status_code == 200,

@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
 import { ProfileProvider, useProfile } from '@/lib/profile';
+import { usePush } from '@/lib/push';
 import { SessionProvider, useSession } from '@/lib/session';
 
 SplashScreen.preventAutoHideAsync();
@@ -50,11 +51,13 @@ function Screens() {
   const { profile } = useProfile();
   // The one place that decides where a rider belongs. Every closed screen sends them there.
   const start = !signedIn ? 'sign-in' : !profile ? 'profile-loading' : !profile.is_complete ? 'profile-setup' : '/';
+  usePush(start === '/');
   return (
     <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
       <Stack.Protected guard={start === '/'} redirectTo={start}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="edit-profile" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="ride-alerts" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="ride/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="edit-ride" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="create-ride" options={{ animation: 'slide_from_bottom' }} />

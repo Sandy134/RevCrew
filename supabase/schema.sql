@@ -15,6 +15,7 @@
 begin;
 
 create extension if not exists postgis with schema extensions;
+create extension if not exists pg_net with schema extensions; -- lets the database call an Edge Function
 
 -- Helpers used by RLS policies. This schema is not exposed through the REST API.
 create schema if not exists private;
@@ -73,10 +74,11 @@ create table public.rider_private (
   user_id               uuid primary key references public.profiles (id) on delete cascade,
   ai_credits_remaining  integer not null default 5 check (ai_credits_remaining >= 0),
   alerts_enabled        boolean not null default true,
-  alert_radius_km       integer not null default 25 check (alert_radius_km between 1 and 200),
+  alert_radius_km       integer not null default 50 check (alert_radius_km between 1 and 200),
+  -- Where the rider usually rides from. They pick it themselves: it is where the bike is, not the phone.
+  area_name             text check (char_length(area_name) between 1 and 200),
   lat                   double precision check (lat between -90 and 90),
   lng                   double precision check (lng between -180 and 180),
-  location_updated_at   timestamptz,
   location              extensions.geography(point, 4326) generated always as (
                           extensions.st_setsrid(extensions.st_makepoint(lng, lat), 4326)::extensions.geography
                         ) stored,
@@ -116,7 +118,7 @@ create table public.rides (
   status            public.ride_status not null default 'open',
   started_at        timestamptz,
   ended_at          timestamptz,
-  alerted_at        timestamptz, -- set by the backend so a ride is only ever pushed once
+  alerted_at        timestamptz, -- set by claim_ride_alert so a ride is only ever pushed once
   start_location    extensions.geography(point, 4326) generated always as (
                       extensions.st_setsrid(extensions.st_makepoint(start_lng, start_lat), 4326)::extensions.geography
                     ) stored,
@@ -389,6 +391,31 @@ $$;
 create trigger rides_add_host after insert on public.rides
   for each row execute function private.add_host_as_member();
 
+-- Asks the ride-alert Edge Function to tell riders nearby. Runs in the background after the ride is saved, and a
+-- problem here never stops a ride from being posted. Does nothing until the project_url secret exists (see README.md).
+create function private.request_ride_alert()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_url text;
+begin
+  select decrypted_secret into v_url from vault.decrypted_secrets where name = 'project_url';
+  if v_url is not null then
+    perform net.http_post(
+      url := v_url || '/functions/v1/ride-alert',
+      body := jsonb_build_object('ride_id', new.id),
+      timeout_milliseconds := 30000
+    );
+  end if;
+  return null;
+exception when others then
+  raise warning 'Could not request the ride alert: %', sqlerrm;
+  return null;
+end;
+$$;
+
+create trigger rides_request_alert after insert on public.rides
+  for each row execute function private.request_ride_alert();
+
 -- Keep ride status transitions sane and stamp start/end times.
 create function private.guard_ride_update()
 returns trigger language plpgsql security definer set search_path = '' as $$
@@ -559,28 +586,45 @@ $$;
 -- 7. Functions only the backend may call (secret key / service_role)
 -- =============================================================================
 
--- Who should get "Wanna join a ride?" for this ride.
-create function public.push_targets_for_ride(p_ride_id uuid, p_radius_km double precision default 25)
-returns table (user_id uuid, token text, distance_km double precision)
-language sql stable security definer set search_path = '' as $$
-  select rp.user_id, pt.token, extensions.st_distance(rp.location, r.start_location) / 1000
-  from public.rides r
-  join public.rider_private rp
-    on extensions.st_dwithin(rp.location, r.start_location, p_radius_km * 1000)
-   and extensions.st_dwithin(rp.location, r.start_location, rp.alert_radius_km * 1000.0)
-  join public.push_tokens pt on pt.user_id = rp.user_id
+-- Marks the ride as alerted and returns {title, starts_at, phones: [{token, km}]} for "Wanna join a ride?".
+-- Null the second time, for rides that can't be joined, or when the host already sent 5 alerts in a day.
+-- One value instead of rows, because the API cuts off lists after 1000 rows.
+create function public.claim_ride_alert(p_ride_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_ride public.rides;
+  v_phones jsonb;
+begin
+  update public.rides r set alerted_at = now()
   where r.id = p_ride_id
+    and r.alerted_at is null
     and r.status = 'open'
-    and rp.alerts_enabled
-    and rp.location_updated_at > now() - interval '30 days'
-    and not exists (
-      select 1 from public.ride_members m where m.ride_id = r.id and m.user_id = rp.user_id
-    )
+    and r.starts_at > now()
+    and (
+      select count(*) from public.rides o
+      where o.host_id = r.host_id and o.alerted_at > now() - interval '1 day'
+    ) < 5
+  returning r.* into v_ride;
+  if not found then
+    return null;
+  end if;
+
+  select jsonb_agg(jsonb_build_object('token', pt.token, 'km', extensions.st_distance(rp.location, v_ride.start_location) / 1000))
+  into v_phones
+  from public.rider_private rp
+  join public.push_tokens pt on pt.user_id = rp.user_id
+  where rp.alerts_enabled
+    and extensions.st_dwithin(rp.location, v_ride.start_location, 200000) -- the largest radius allowed; uses the index
+    and extensions.st_dwithin(rp.location, v_ride.start_location, rp.alert_radius_km * 1000.0)
+    and rp.user_id <> v_ride.host_id
     and not exists (
       select 1 from public.user_blocks b
-      where (b.blocker_id = rp.user_id and b.blocked_id = r.host_id)
-         or (b.blocker_id = r.host_id and b.blocked_id = rp.user_id)
+      where (b.blocker_id = rp.user_id and b.blocked_id = v_ride.host_id)
+         or (b.blocker_id = v_ride.host_id and b.blocked_id = rp.user_id)
     );
+  return jsonb_build_object('title', v_ride.title, 'starts_at', v_ride.starts_at, 'phones', coalesce(v_phones, '[]'));
+end;
 $$;
 
 -- Atomically takes one credit. Returns credits left, or NULL if there were none.
@@ -620,7 +664,7 @@ grant update (full_name, nickname, bike_model, experience_km, age, gender, rider
 
 grant select on public.rider_private to authenticated;
 -- ai_credits_remaining is deliberately missing from this list.
-grant update (alerts_enabled, alert_radius_km, lat, lng, location_updated_at)
+grant update (alerts_enabled, alert_radius_km, area_name, lat, lng)
   on public.rider_private to authenticated;
 
 grant select, delete on public.push_tokens to authenticated;

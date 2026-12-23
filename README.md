@@ -5,8 +5,8 @@ One-stop bikers app: ride rooms, expense splitting, AI itineraries, live group G
 | Folder | What |
 | --- | --- |
 | `mobile/` | Expo (TypeScript) app: Expo Router + NativeWind |
-| `backend/` | FastAPI service: push alerts and AI itineraries |
-| `supabase/` | `schema.sql`: tables, PostGIS functions, RLS, storage buckets. `migrations/`: changes to run on a project that already exists |
+| `backend/` | FastAPI service: AI itineraries |
+| `supabase/` | `schema.sql`: tables, PostGIS functions, RLS, storage buckets. `migrations/`: changes to run on a project that already exists. `functions/`: Edge Functions |
 
 ## Run it (Windows)
 
@@ -53,6 +53,20 @@ keytool -list -v -keystore credentials\revcrew-debug.keystore -storepass android
 
 Then register its SHA-1 in Google Cloud -> Clients -> Create client -> Android, package `com.revcrew.app`, in the same
 project as the Web client. Uninstall the old test app before installing one signed with a new key.
+
+The build also needs `mobile/google-services.json` (Firebase -> Project settings -> Your apps), which is not in git.
+
+## Ride alerts
+
+A new ride makes the database call the `ride-alert` Edge Function, which sends the alerts through Expo Push. Set up once per Supabase project:
+
+1. SQL Editor: on a project that already exists, run `supabase/migrations/004_ride_alerts.sql`.
+2. SQL Editor: tell the database its own address:
+   `select vault.create_secret('https://YOUR-PROJECT-REF.supabase.co', 'project_url');`
+3. Edge Functions: deploy `supabase/functions/ride-alert/index.ts` as `ride-alert`, with **Verify JWT** off.
+
+Expo needs the Firebase service account key: `npx eas-cli@latest credentials -p android` -> Google Service Account.
+If alerts don't arrive, look at the function's logs first, then at `select * from net._http_response order by created desc`.
 
 ## Checks
 

@@ -146,7 +146,7 @@ export function pathOf(draft: RideDraft): Place[] | null {
 /** A suggested name. Empty when the place has none. */
 export const titleFor = ({ name }: Place) => (name === DROPPED_PIN ? '' : `Ride to ${name}`.slice(0, RIDE_LIMITS.maxTitle));
 
-const savedName = ({ name, area }: Place) => (area ? `${name}, ${area}` : name).slice(0, RIDE_LIMITS.placeName);
+export const savedName = ({ name, area }: Place) => (area ? `${name}, ${area}` : name).slice(0, RIDE_LIMITS.placeName);
 
 const timeOn = (day: Date, minutes: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minutes);
 export const addDays = (day: Date, days: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + days);
@@ -293,7 +293,7 @@ export const savedStops = ({ stops }: RideInfo) =>
   (Array.isArray(stops) ? stops : []).filter((stop) => typeof stop?.name === 'string' && Number.isFinite(stop.lat) && Number.isFinite(stop.lng));
 
 /** Undoes savedName. */
-function savedPlace(saved: string, lat: number, lng: number): Place {
+export function savedPlace(saved: string, lat: number, lng: number): Place {
   const [name, ...area] = saved.split(', ');
   return { name, area: area.join(', '), lat, lng };
 }

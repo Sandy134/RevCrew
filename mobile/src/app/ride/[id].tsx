@@ -1,24 +1,30 @@
 import { notificationAsync, NotificationFeedbackType } from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RoutePreview } from '@/components/map/route-preview';
 import { RideCard } from '@/components/rides/ride-card';
 import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
 import { cancelRide, explain, fetchRide, isInCrew, joinRide, leaveRide, pathOf, toRideDraft, type Ride } from '@/lib/rides';
 import { decodeLine } from '@/lib/roads';
 import { useSession } from '@/lib/session';
 import { useFresh } from '@/lib/use-fresh';
 
 const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
+const goHome = () => router.dismissTo('/');
+
+const JOINED_MS = 2200;
 
 export default function RideScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const userId = useSession()?.user.id;
+  const [justJoined, setJustJoined] = useState(false);
   const { data: ride, failed, refreshing, refresh } = useFresh(useCallback(() => fetchRide(id), [id]));
 
   return (
@@ -31,7 +37,7 @@ export default function RideScreen() {
           </Text>
         </View>
         {ride && userId ? (
-          <RideDetails ride={ride} userId={userId} onChanged={refresh} />
+          <RideDetails ride={ride} userId={userId} onJoined={() => setJustJoined(true)} />
         ) : (
           <View className="flex-1 justify-center gap-6 px-6">
             {failed ? (
@@ -47,11 +53,41 @@ export default function RideScreen() {
           </View>
         )}
       </View>
+      {justJoined && ride && <Joined title={ride.title} />}
     </View>
   );
 }
 
-function RideDetails({ ride, userId, onChanged }: { ride: Ride; userId: string; onChanged: () => void }) {
+/** Covers the screen after joining, then goes home, where the ride is now under "Your rides". A tap skips the wait. */
+function Joined({ title }: { title: string }) {
+  useEffect(() => {
+    const timer = setTimeout(goHome, JOINED_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <Animated.View entering={FadeIn.duration(200)} style={[StyleSheet.absoluteFill, { backgroundColor: '#0D0F12' }]} accessibilityViewIsModal>
+      <View style={[StyleSheet.absoluteFill, { backgroundImage: 'linear-gradient(to bottom, #FF5A1F33 0%, #FF5A1F00 60%)', pointerEvents: 'none' }]} />
+      <Pressable accessibilityRole="button" accessibilityLabel={`Ride joined. ${title}. Go to home`} onPress={goHome} className="flex-1 items-center justify-center px-8">
+        <Animated.View entering={ZoomIn.springify().damping(12).delay(100)}>
+          <View className="h-28 w-28 items-center justify-center rounded-full bg-rev">
+            <Icon source={require('../../../assets/images/icons/check.svg')} size={60} color="#0D0F12" />
+          </View>
+        </Animated.View>
+        <Animated.View entering={FadeInDown.duration(350).delay(250)} style={{ marginTop: 32, alignItems: 'center' }}>
+          <Text accessibilityLiveRegion="polite" className="pr-2 text-center font-display text-4xl text-crisp" maxFontSizeMultiplier={1.2}>
+            Ride joined!
+          </Text>
+          <Text className="mt-2 text-center font-strong text-xl text-crisp" numberOfLines={2}>
+            {title}
+          </Text>
+          <Text className="mt-2 text-center font-body text-base text-slate-300">You’ll find it under “Your rides”.</Text>
+        </Animated.View>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+function RideDetails({ ride, userId, onJoined }: { ride: Ride; userId: string; onJoined: () => void }) {
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -82,7 +118,7 @@ function RideDetails({ ride, userId, onChanged }: { ride: Ride; userId: string; 
 
   const cancel = () => act(() => cancelRide(ride.id), 'Couldn’t cancel the ride.', goBack);
   const leave = () => act(() => leaveRide(ride.id, userId), 'Couldn’t leave the ride.', goBack);
-  const join = () => act(() => joinRide(ride.id), 'Couldn’t join the ride.', onChanged);
+  const join = () => act(() => joinRide(ride.id), 'Couldn’t join the ride.', onJoined);
 
   return (
     <>
