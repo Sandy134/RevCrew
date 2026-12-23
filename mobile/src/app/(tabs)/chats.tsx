@@ -1,15 +1,14 @@
-import { router, useIsFocused } from 'expo-router';
-import { useCallback } from 'react';
+import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
+import { Count } from '@/components/ui/count';
 import { Icon } from '@/components/ui/icon';
 import { TabPage } from '@/components/ui/tab-page';
-import { activeAt, fetchChats, isUnread, timeOf, type ChatSummary } from '@/lib/chat';
-import { useLive } from '@/lib/live';
+import { activeAt, timeOf, type ChatSummary } from '@/lib/chat';
+import { useChats } from '@/lib/chats';
 import { formatTime, RIDE_TYPES } from '@/lib/rides';
 import { useSession } from '@/lib/session';
-import { useFresh } from '@/lib/use-fresh';
 
 export default function ChatsScreen() {
   const userId = useSession()?.user.id;
@@ -17,9 +16,7 @@ export default function ChatsScreen() {
 }
 
 function Chats({ userId }: { userId: string }) {
-  const { data, failed, refreshing, refresh, reload } = useFresh(useCallback(() => fetchChats(userId), [userId]));
-  // No filter: the database only sends messages from this rider's own rides.
-  useLive('chats', [{ table: 'ride_messages', event: 'INSERT', onChange: reload }], reload, useIsFocused());
+  const { data, failed, refreshing, refresh } = useChats();
 
   return (
     <TabPage
@@ -52,7 +49,7 @@ function Chats({ userId }: { userId: string }) {
 
 function ChatRow({ chat, userId }: { chat: ChatSummary; userId: string }) {
   const [last] = chat.last;
-  const unread = isUnread(chat, userId);
+  const unread = chat.unread > 0;
   const type = RIDE_TYPES.find(({ value }) => value === chat.ride_type);
   const sender = last && (last.sender_id === userId ? 'You' : (last.sender?.nickname?.split(' ')[0] ?? 'Rider')); // short, to leave room for the message
   const preview = last ? `${sender}: ${last.body}` : 'No messages yet. Say hi to the crew';
@@ -60,7 +57,7 @@ function ChatRow({ chat, userId }: { chat: ChatSummary; userId: string }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${chat.title}. ${unread ? 'New message. ' : ''}${preview}`}
+      accessibilityLabel={`${chat.title}. ${unread ? `${chat.unread} unread. ` : ''}${preview}`}
       onPress={() => router.push({ pathname: '/ride/[id]', params: { id: chat.id, tab: 'chat' } })}
       className="flex-row items-center rounded-3xl bg-surface p-4 active:opacity-70">
       <View className={`h-14 w-14 items-center justify-center rounded-2xl ${unread ? 'bg-rev' : 'bg-[#242A33]'}`}>
@@ -77,7 +74,7 @@ function ChatRow({ chat, userId }: { chat: ChatSummary; userId: string }) {
           <Text className={`flex-1 text-base ${unread ? 'font-strong text-crisp' : 'font-body text-slate-300'}`} numberOfLines={1}>
             {preview}
           </Text>
-          {unread && <View className="h-3 w-3 rounded-full bg-rev" />}
+          <Count count={chat.unread} />
         </View>
         <Text className={`font-body text-sm ${chat.status === 'cancelled' ? 'text-orange-300' : 'text-muted'}`}>
           {chat.status === 'cancelled' ? 'Ride cancelled' : chat.crew.length === 1 ? 'Just you now' : `${chat.crew.length} riders`}

@@ -6,6 +6,7 @@ import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RoutePreview } from '@/components/map/route-preview';
+import { PlanTab } from '@/components/planner/plan-tab';
 import { RideCard } from '@/components/rides/ride-card';
 import { Chat, ChatMessage } from '@/components/room/chat';
 import { CrewList, nameOf } from '@/components/room/crew-list';
@@ -18,6 +19,7 @@ import { Segments } from '@/components/ui/segments';
 import { chatClosesAt, type Sender } from '@/lib/chat';
 import { confirm } from '@/lib/confirm';
 import { useLive } from '@/lib/live';
+import { fetchSharedPlan, type Itinerary } from '@/lib/planner';
 import { cancelRide, explain, fetchRoom, isInCrew, isOver, joinRide, leaveRide, pathOf, removeRider, toRideDraft, type CrewMember, type Ride, type Room } from '@/lib/rides';
 import { decodeLine } from '@/lib/roads';
 import { fetchBlocked } from '@/lib/safety';
@@ -30,18 +32,18 @@ const goHome = () => router.dismissTo('/');
 
 const JOINED_MS = 2200;
 
-type Tab = 'chat' | 'split' | 'crew' | 'ride';
+type Tab = 'chat' | 'split' | 'plan' | 'crew' | 'ride';
 const CREW_ONLY: Tab[] = ['chat', 'split'];
 
-/** The Ride Room: chat, expenses, crew and plan for riders who are in, crew and plan for everyone else. */
+/** The Ride Room: chat, expenses, plan, crew and ride for riders who are in. Everyone else gets crew, ride, and the plan once it is shared. */
 export default function RideScreen() {
   const insets = useSafeAreaInsets();
   const { id, tab } = useLocalSearchParams<{ id: string; tab?: Tab }>();
   const userId = useSession()?.user.id;
   const [justJoined, setJustJoined] = useState(false);
   const load = useCallback(async () => {
-    const [room, blocked, split] = await Promise.all([fetchRoom(id), fetchBlocked(), fetchSplit(id)]);
-    return { room, split, blocked: blocked.map(({ blocked_id }) => blocked_id) };
+    const [room, blocked, split, itinerary] = await Promise.all([fetchRoom(id), fetchBlocked(), fetchSplit(id), fetchSharedPlan(id)]);
+    return { room, split, itinerary, blocked: blocked.map(({ blocked_id }) => blocked_id) };
   }, [id]);
   const { data, failed, refreshing, refresh, reload } = useFresh(load);
   const room = data?.room;
@@ -51,7 +53,7 @@ export default function RideScreen() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <View className="w-full max-w-[480px] flex-1 self-center" style={{ paddingTop: insets.top + 16 }}>
           {data && room && userId ? (
-            <RideRoom room={room} split={data.split} userId={userId} blocked={data.blocked} opens={tab} onRefresh={reload} onJoined={() => setJustJoined(true)} />
+            <RideRoom room={room} split={data.split} itinerary={data.itinerary} userId={userId} blocked={data.blocked} opens={tab} onRefresh={reload} onJoined={() => setJustJoined(true)} />
           ) : (
             <>
               <Header title="Ride" />
@@ -96,19 +98,21 @@ function Header({ title, onReport }: { title: string; onReport?: () => void }) {
   );
 }
 
-type RoomProps = { room: Room; split: Split; userId: string; blocked: string[]; opens?: Tab; onRefresh: () => void; onJoined: () => void };
+type RoomProps = { room: Room; split: Split; itinerary: Itinerary | null; userId: string; blocked: string[]; opens?: Tab; onRefresh: () => void; onJoined: () => void };
 
-function RideRoom({ room, split, userId, blocked, opens = 'ride', onRefresh, onJoined }: RoomProps) {
+function RideRoom({ room, split, itinerary, userId, blocked, opens = 'ride', onRefresh, onJoined }: RoomProps) {
   const joined = isInCrew(room, userId);
   const [chosen, setTab] = useState<Tab>(opens);
-  const tab = CREW_ONLY.includes(chosen) && !joined ? 'ride' : chosen; // also when the host just removed this rider
+  const hidden = !joined && (CREW_ONLY.includes(chosen) || (chosen === 'plan' && !itinerary));
+  const tab = hidden ? 'ride' : chosen; // also when the host just removed this rider
   const [subject, setSubject] = useState<Subject | null>(null);
+  const [unread, setUnread] = useState(0);
   const hosting = room.host_id === userId;
   const closesAt = chatClosesAt(room);
   const [openedAt] = useState(() => new Date());
   const closed = closesAt <= openedAt;
 
-  // Riders joining and leaving, and the host changing or cancelling the ride. Expenses and payments change the ride too.
+  // Riders joining and leaving, and the host changing or cancelling the ride. Expenses, payments and sharing a plan change the ride too.
   useLive(
     `ride:${room.id}`,
     [
@@ -140,6 +144,7 @@ function RideRoom({ room, split, userId, blocked, opens = 'ride', onRefresh, onJ
   const openBalance = (net.get(subject?.rider.id ?? '') ?? 0) !== 0;
 
   const tabs: { value: Tab; label: string }[] = [
+    ...(joined || itinerary ? [{ value: 'plan' as const, label: 'Plan' }] : []),
     { value: 'crew', label: 'Crew' },
     { value: 'ride', label: 'Ride' },
   ];
@@ -150,7 +155,7 @@ function RideRoom({ room, split, userId, blocked, opens = 'ride', onRefresh, onJ
         onReport={hosting ? undefined : () => setSubject({ target: 'ride', id: room.id, rider: { id: room.host_id, name: room.host?.nickname ?? 'the host' } })}
       />
       <View className="px-6 pb-2">
-        <Segments options={joined ? [{ value: 'chat', label: 'Chat' }, { value: 'split', label: 'Split' }, ...tabs] : tabs} value={tab} onChange={setTab} />
+        <Segments options={joined ? [{ value: 'chat', label: 'Chat', count: unread }, { value: 'split', label: 'Split' }, ...tabs] : tabs} value={tab} onChange={setTab} />
       </View>
       {joined && closed && tab === 'chat' && <ChatMessage title="This chat is closed" about="Messages are deleted 7 days after a ride ends." />}
       {joined && !closed && (
@@ -161,6 +166,7 @@ function RideRoom({ room, split, userId, blocked, opens = 'ride', onRefresh, onJ
           crew={room.crew}
           closesAt={closesAt}
           visible={tab === 'chat'}
+          onUnread={setUnread}
           onOpenMessage={(message, name) => setSubject({ target: 'ride_message', id: message.id, body: message.body, rider: { id: message.sender_id, name } })}
           onOpenRider={openSender}
         />
@@ -176,6 +182,7 @@ function RideRoom({ room, split, userId, blocked, opens = 'ride', onRefresh, onJ
           }
         />
       )}
+      {tab === 'plan' && <PlanTab ride={room} itinerary={itinerary} hosting={hosting} joined={joined} closed={room.status === 'cancelled' || room.status === 'completed' || isOver(room, openedAt)} />}
       {tab === 'crew' && <CrewList room={room} userId={userId} blocked={blocked} onOpen={openMember} />}
       {tab === 'ride' && <RideDetails ride={room} userId={userId} net={net.get(userId) ?? 0} onJoined={onJoined} />}
       {subject && (

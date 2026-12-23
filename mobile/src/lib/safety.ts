@@ -1,14 +1,20 @@
 import { withTimeout } from './request';
 import { supabase } from './supabase';
 
-export type ReportTarget = 'ride' | 'user' | 'ride_message' | 'expense';
-export type ReportReason = 'harassment' | 'inappropriate' | 'spam' | 'scam' | 'other';
+export type ReportTarget = 'ride' | 'user' | 'ride_message' | 'expense' | 'itinerary' | 'planner_message';
+export type ReportReason = 'harassment' | 'inappropriate' | 'spam' | 'scam' | 'unsafe' | 'other';
 
 export const REPORT_REASONS: { value: ReportReason; label: string }[] = [
   { value: 'harassment', label: 'Harassment or threats' },
   { value: 'inappropriate', label: 'Offensive or inappropriate' },
   { value: 'spam', label: 'Spam' },
   { value: 'scam', label: 'Scam or fake' },
+  { value: 'other', label: 'Something else' },
+];
+/** For what the AI wrote. */
+export const AI_REPORT_REASONS: typeof REPORT_REASONS = [
+  { value: 'unsafe', label: 'Unsafe or wrong route' },
+  { value: 'inappropriate', label: 'Offensive or inappropriate' },
   { value: 'other', label: 'Something else' },
 ];
 export const MAX_REPORT_DETAILS = 1000;

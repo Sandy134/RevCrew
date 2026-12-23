@@ -1,4 +1,4 @@
-"""Checks that every Phase 0 account and .env value works. Never prints a key.
+"""Checks that every account and .env value works. Never prints a key.
 
 Run from /backend:  .venv\\Scripts\\python scripts\\check_setup.py
 """
@@ -24,6 +24,9 @@ TABLES = [
     "expense_splits",
     "settlements",
     "itineraries",
+    "planner_messages",
+    "ai_usage",
+    "place_cache",
     "ride_last_locations",
     "listings",
     "listing_conversations",
@@ -108,13 +111,28 @@ def main() -> int:
             report(
                 not missing,
                 "Database tables exist",
-                f"Run supabase/schema.sql in the SQL Editor (not readable: {', '.join(missing)})",
+                "New project: run supabase/schema.sql in the SQL Editor. Older one: the newest files in "
+                f"supabase/migrations (not readable: {', '.join(missing)})",
             )
             r = get(client, f"{url}/rest/v1/rider_private?select=area_name&limit=1", headers)
             report(
                 r is not None and r.status_code == 200,
                 "Ride alerts: the database is up to date",
                 "Run supabase/migrations/004_ride_alerts.sql in the SQL Editor",
+            )
+            try:
+                # No ride has this id, so the answer is empty.
+                r = client.post(
+                    f"{url}/rest/v1/rpc/shared_plan",
+                    headers=headers,
+                    json={"p_ride_id": "00000000-0000-0000-0000-000000000000"},
+                )
+            except httpx.HTTPError:
+                r = None
+            report(
+                r is not None and r.status_code == 200,
+                "Trip planner: riders can open shared plans",
+                "Run supabase/migrations/008_plan_preview.sql in the SQL Editor",
             )
             try:
                 # No ride has this id, so nobody is alerted.
@@ -132,6 +150,18 @@ def main() -> int:
             r is not None and r.status_code == 200,
             "OpenRouter accepts the API key",
             "Create a key at https://openrouter.ai/settings/keys",
+        )
+        if r is not None and r.status_code == 200:
+            key = r.json()["data"]
+            report(
+                bool(key.get("limit")) and key.get("limit_reset") == "monthly",
+                "OpenRouter: the key has a monthly limit",
+                "Edit the key: set a credit limit, and Reset limit every: Monthly",
+            )
+        report(
+            s.ai_max_tokens >= 3000,
+            "Trip planner: long plans fit",
+            "Remove the AI_MAX_TOKENS line from backend/.env",
         )
 
     print("\nAll good!" if not failures else f"\n{failures} item(s) to fix.")

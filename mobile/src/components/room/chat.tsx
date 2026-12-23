@@ -1,14 +1,14 @@
 import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActivityIndicator, FlatList, Text, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
-import { markRead, MAX_MESSAGE, timeOf, useChat, type Message, type Sender } from '@/lib/chat';
+import { markRead, MAX_MESSAGE, readUntil, timeOf, useChat, type Message, type Sender } from '@/lib/chat';
 import { formatDay, type CrewMember } from '@/lib/rides';
 
 import { Bubble, type BubbleInfo } from './bubble';
+import { Composer } from './composer';
 
 type Props = {
   rideId: string;
@@ -17,6 +17,8 @@ type Props = {
   closesAt: Date;
   /** False while another part of the room is showing. The chat stays connected. */
   visible: boolean;
+  /** Messages that came in while another part of the room was showing. */
+  onUnread: (count: number) => void;
   onOpenMessage: (message: Message, name: string) => void;
   onOpenRider: (riderId: string, sender: Sender | null) => void;
 };
@@ -24,7 +26,7 @@ type Props = {
 /** Messages this close together, by the same rider, share one name and photo. */
 const GROUP_MS = 5 * 60_000;
 
-export function Chat({ rideId, userId, crew, closesAt, visible, onOpenMessage, onOpenRider }: Props) {
+export function Chat({ rideId, userId, crew, closesAt, visible, onUnread, onOpenMessage, onOpenRider }: Props) {
   const { messages, complete, failed, sending, refresh, loadOlder, send } = useChat(rideId, userId);
   const list = useRef<FlatList<BubbleInfo>>(null);
   const alone = crew.length < 2; // the database doesn't take messages then
@@ -33,6 +35,12 @@ export function Chat({ rideId, userId, crew, closesAt, visible, onOpenMessage, o
   useEffect(() => {
     if (visible && newest) markRead(rideId, newest);
   }, [visible, newest, rideId]);
+
+  const joinedAt = crew.find(({ user_id }) => user_id === userId)?.joined_at ?? '';
+  useEffect(() => {
+    const seen = readUntil(rideId, joinedAt);
+    onUnread(visible ? 0 : (messages ?? []).filter(({ sender_id, created_at }) => sender_id !== userId && created_at > seen).length);
+  }, [visible, messages, rideId, joinedAt, userId, onUnread]);
 
   const bubbles = useMemo(() => toBubbles(messages ?? [], sending, crew, userId), [messages, sending, crew, userId]);
 
@@ -86,7 +94,7 @@ export function Chat({ rideId, userId, crew, closesAt, visible, onOpenMessage, o
         </Text>
       )}
       {!alone ? (
-        <Composer onSend={say} />
+        <Writer onSend={say} />
       ) : (
         bubbles.length > 0 && <Text className="px-6 pb-8 pt-3 text-center font-body text-base text-slate-300">You’re the only one here now. You can write again when another rider joins.</Text>
       )}
@@ -117,51 +125,21 @@ function SafetyNote({ closesAt }: { closesAt: Date }) {
   );
 }
 
-function Composer({ onSend }: { onSend: (text: string) => void }) {
-  const insets = useSafeAreaInsets();
+/** Keeps what is being written to itself, so that typing doesn't redraw the chat. */
+function Writer({ onSend }: { onSend: (text: string) => void }) {
   const [text, setText] = useState('');
-  const [typing, setTyping] = useState(false);
-  const empty = text.trim() === '';
-
-  // The keyboard covers the phone's own bar at the bottom, so the space for it isn't needed then.
-  useEffect(() => {
-    const shown = Keyboard.addListener('keyboardDidShow', () => setTyping(true));
-    const hidden = Keyboard.addListener('keyboardDidHide', () => setTyping(false));
-    return () => {
-      shown.remove();
-      hidden.remove();
-    };
-  }, []);
-
   return (
-    <View className="flex-row items-end gap-3 px-4 pt-2" style={{ paddingBottom: (typing ? 0 : insets.bottom) + 12 }}>
-      <TextInput
-        value={text}
-        onChangeText={setText}
-        accessibilityLabel="Message to the crew"
-        placeholder="Message the crew"
-        placeholderTextColor="#94A3B8"
-        selectionColor="#FF5A1F"
-        cursorColor="#FF5A1F"
-        multiline
-        maxLength={MAX_MESSAGE}
-        maxFontSizeMultiplier={1.3}
-        style={{ maxHeight: 132 }}
-        className="min-h-14 min-w-0 flex-1 rounded-3xl border border-slate-700 bg-surface px-5 py-3.5 font-body text-lg leading-6 text-crisp outline-none"
-      />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Send"
-        aria-disabled={empty}
-        disabled={empty}
-        onPress={() => {
-          onSend(text);
-          setText('');
-        }}
-        className={`h-14 w-14 items-center justify-center rounded-full active:opacity-70 ${empty ? 'bg-surface' : 'bg-rev'}`}>
-        <Icon source={require('../../../assets/images/icons/send.svg')} color={empty ? '#94A3B8' : '#0D0F12'} />
-      </Pressable>
-    </View>
+    <Composer
+      text={text}
+      onChangeText={setText}
+      onSend={() => {
+        onSend(text);
+        setText('');
+      }}
+      label="Message to the crew"
+      placeholder="Message the crew"
+      maxLength={MAX_MESSAGE}
+    />
   );
 }
 

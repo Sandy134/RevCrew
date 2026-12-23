@@ -61,6 +61,8 @@ function Screens() {
         <Stack.Screen name="blocked-riders" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="past-rides" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="ride/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="trip-planner/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="itinerary/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="edit-ride" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="create-ride" options={{ animation: 'slide_from_bottom' }} />
       </Stack.Protected>

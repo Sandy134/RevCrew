@@ -1,9 +1,11 @@
 import { selectionAsync } from 'expo-haptics';
 import { Tabs } from 'expo-router';
-import { Pressable } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Count } from '@/components/ui/count';
 import { Icon } from '@/components/ui/icon';
+import { ChatsProvider, useChats } from '@/lib/chats';
 
 const TABS = [
   { name: 'index', title: 'Home', icon: require('../../../assets/images/icons/home.svg') },
@@ -14,7 +16,16 @@ const TABS = [
 ];
 
 export default function TabLayout() {
+  return (
+    <ChatsProvider>
+      <TabBar />
+    </ChatsProvider>
+  );
+}
+
+function TabBar() {
   const insets = useSafeAreaInsets();
+  const unread = useChats().data?.reduce((sum, chat) => sum + chat.unread, 0) ?? 0;
   return (
     <Tabs
       screenListeners={{ tabPress: () => void selectionAsync().catch(() => {}) }}
@@ -30,7 +41,24 @@ export default function TabLayout() {
         tabBarButton: ({ ref: _ref, android_ripple: _ripple, ...props }) => <Pressable {...props} />,
       }}>
       {TABS.map(({ name, title, icon }) => (
-        <Tabs.Screen key={name} name={name} options={{ title, tabBarIcon: ({ color }) => <Icon source={icon} size={26} color={String(color)} /> }} />
+        <Tabs.Screen
+          key={name}
+          name={name}
+          options={{
+            title,
+            tabBarAccessibilityLabel: name === 'chats' && unread > 0 ? `${title}, ${unread} unread` : undefined,
+            tabBarIcon: ({ color }) => (
+              <View>
+                <Icon source={icon} size={26} color={String(color)} />
+                {name === 'chats' && (
+                  <View style={{ position: 'absolute', left: 18, top: -5 }}>
+                    <Count count={unread} small />
+                  </View>
+                )}
+              </View>
+            ),
+          }}
+        />
       ))}
     </Tabs>
   );

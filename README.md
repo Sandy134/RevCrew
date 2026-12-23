@@ -5,7 +5,7 @@ One-stop bikers app: ride rooms, expense splitting, AI itineraries, live group G
 | Folder | What |
 | --- | --- |
 | `mobile/` | Expo (TypeScript) app: Expo Router + NativeWind |
-| `backend/` | FastAPI service: AI itineraries |
+| `backend/` | FastAPI service: the AI trip planner |
 | `supabase/` | `schema.sql`: tables, PostGIS functions, RLS, storage buckets. `migrations/`: changes to run on a project that already exists. `functions/`: Edge Functions |
 
 ## Run it (Windows)
@@ -80,6 +80,31 @@ original is deleted. Set `status` to `actioned` or `dismissed` when done.
 ## RideSplit
 
 On a project that already exists, run `supabase/migrations/006_ridesplit.sql` in the SQL Editor. Nothing else to set up.
+
+## Trip planner
+
+On a project that already exists, run `supabase/migrations/007_trip_planner.sql` and then `008_plan_preview.sql` in the SQL Editor. Give the OpenRouter key a monthly limit.
+
+The app sends the host's message to the backend (`backend/app/planner`), which takes a credit, asks the AI once, and then checks the
+answer without AI: it finds every halt on the map (`app/tools/places.py`), measures the roads (`app/tools/roads.py`) and works out the
+times. A plan with days that are too long, halts far off the way or no fuel goes back to the AI, at most twice.
+
+- Limits: 20 credits per rider per month (India time), $0.10 a day for the whole app (`AI_DAILY_USD`), and the limit on the OpenRouter key.
+- What it costs: `select date(created_at), count(*), sum(usd) from ai_usage group by 1 order by 1 desc;`
+- Place names come from `backend/app/data/landmarks.tsv.gz`, made by `backend/scripts/make_landmarks.py` from
+  © OpenStreetMap contributors (ODbL) and GeoNames (CC BY 4.0), and from Open-Meteo (CC BY 4.0).
+
+### Put the backend online (Render, free)
+
+On this PC the planner only works at home, while the backend runs. To use it anywhere:
+
+1. Push the project to GitHub, then on render.com: New -> Web Service -> pick the repository.
+2. Root Directory `backend`, Build Command `pip install -r requirements.txt`,
+   Start Command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, Health Check Path `/health`, Instance Type Free.
+3. Environment: `PYTHON_VERSION` = `3.12.10`, and `SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `OPENROUTER_API_KEY` from `backend/.env`.
+4. Put the address Render gives you in `mobile/.env` as `EXPO_PUBLIC_API_URL` and restart Expo with `npx expo start -c`.
+
+The free server sleeps after 15 minutes. The app wakes it when the planner opens, which takes up to a minute.
 
 ## Checks
 

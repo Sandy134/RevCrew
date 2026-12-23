@@ -150,6 +150,8 @@ export type ChatSummary = Pick<Ride, 'id' | 'title' | 'status' | 'ride_type' | '
   mine: { joined_at: string }[];
   /** Only the newest message, or empty. */
   last: Message[];
+  /** How many messages this rider hasn't seen. */
+  unread: number;
 };
 
 /** The open chats of this rider: rides with company, until 7 days after they end. The latest message comes first. */
@@ -167,18 +169,35 @@ export async function fetchChats(userId: string): Promise<ChatSummary[]> {
       .order('starts_at', { ascending: false })
       .limit(100)
       .abortSignal(signal)
-      .overrideTypes<ChatSummary[], { merge: false }>(),
+      .overrideTypes<Omit<ChatSummary, 'unread'>[], { merge: false }>(),
   );
   if (error) throw error;
   const now = new Date();
   // Riders who are alone again can still read what was said.
-  return data
+  const open = data
     .filter((chat) => (chat.crew.length > 1 || chat.last.length > 0) && chatClosesAt(chat) > now)
     .sort((a, b) => (activeAt(a) < activeAt(b) ? 1 : -1));
+  return Promise.all(open.map(async (chat) => ({ ...chat, unread: await countUnread(chat, userId) })));
+}
+
+async function countUnread({ id, last: [newest], mine }: Omit<ChatSummary, 'unread'>, userId: string) {
+  const seen = readUntil(id, mine[0].joined_at);
+  if (!newest || newest.sender_id === userId || newest.created_at <= seen) return 0; // most chats, so no need to ask
+  const { count, error } = await withTimeout((signal) =>
+    supabase
+      .from('ride_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('ride_id', id)
+      .neq('sender_id', userId)
+      .gt('created_at', seen)
+      .abortSignal(signal),
+  );
+  if (error) throw error;
+  return count ?? 0;
 }
 
 /** The last message, or when the rider joined if nobody has written yet. */
-export const activeAt = ({ last, mine }: ChatSummary) => last[0]?.created_at ?? mine[0].joined_at;
+export const activeAt = ({ last, mine }: Pick<ChatSummary, 'last' | 'mine'>) => last[0]?.created_at ?? mine[0].joined_at;
 
 const READ_KEY = 'revcrew.chats-read';
 
@@ -196,8 +215,11 @@ export function markRead(rideId: string, newest: string) {
   if ((times[rideId] ?? '') < newest) localStorage.setItem(READ_KEY, JSON.stringify({ ...times, [rideId]: newest }));
 }
 
-export const isUnread = ({ id, last: [newest] }: ChatSummary, userId: string) =>
-  newest !== undefined && newest.sender_id !== userId && newest.created_at > (readTimes()[id] ?? '');
+/** What was said before a rider joined doesn't count as unread. */
+export function readUntil(rideId: string, joinedAt: string) {
+  const read = readTimes()[rideId] ?? '';
+  return read > joinedAt ? read : joinedAt;
+}
 
 /** Called on sign-out, for the next rider on this phone. */
 export const forgetReadChats = () => localStorage.removeItem(READ_KEY);

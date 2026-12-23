@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
-type Props<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (value: T) => void };
+import { Count } from './count';
+
+type Props<T extends string> = { options: { value: T; label: string; /** Something new to see there. */ count?: number }[]; value: T; onChange: (value: T) => void };
 
 /** Switches between the parts of one screen. The orange pill slides to the chosen one. */
 export function Segments<T extends string>({ options, value, onChange }: Props<T>) {
@@ -27,6 +29,7 @@ export function Segments<T extends string>({ options, value, onChange }: Props<T
               key={option.value}
               accessibilityRole="tab"
               aria-selected={selected}
+              accessibilityLabel={option.count ? `${option.label}, ${option.count} unread` : option.label}
               onPress={() => {
                 if (selected) return;
                 selectionAsync().catch(() => {});
@@ -36,6 +39,10 @@ export function Segments<T extends string>({ options, value, onChange }: Props<T
               <Text className={`font-strong text-base ${selected ? 'text-asphalt' : 'text-slate-300'}`} maxFontSizeMultiplier={1.3}>
                 {option.label}
               </Text>
+              {/* At the corner of the label, so that it fits with five tabs too. */}
+              <View className="absolute right-0 top-0.5">
+                <Count count={option.count ?? 0} small />
+              </View>
             </Pressable>
           );
         })}
