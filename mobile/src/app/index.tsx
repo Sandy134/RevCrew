@@ -1,74 +1,49 @@
-import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { Pressable, Text, View } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { IntroAnimation } from '@/components/intro/intro-animation';
-import { env } from '@/lib/env';
-import { hasSeenIntro, markIntroSeen } from '@/lib/intro-seen';
+import { signOut } from '@/lib/auth';
+import { useSession } from '@/lib/session';
 
-export default function IndexScreen() {
-  const [introDone, setIntroDone] = useState(hasSeenIntro);
+// Placeholder home: shows who is signed in. Rider profile (Module 1.3) builds on it.
+export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
+  const user = useSession()?.user;
+  if (!user) return null; // signing out
 
-  if (introDone) return <SetupCheckScreen />;
-  return (
-    <IntroAnimation
-      onFinish={() => {
-        markIntroSeen();
-        setIntroDone(true);
-      }}
-    />
-  );
-}
-
-// Phase 0 placeholder: proves the theme works and that this phone can reach
-// Supabase and the backend. Google sign-in (Module 1.2) replaces it.
-
-type Status = 'checking' | 'ok' | 'failed' | 'not set';
-
-async function ping(url: string, headers?: Record<string, string>): Promise<Status> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(url, { headers, signal: controller.signal });
-    return response.ok ? 'ok' : 'failed';
-  } catch {
-    return 'failed';
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-const hasSupabase = Boolean(env.supabaseUrl && env.supabasePublishableKey);
-
-function SetupCheckScreen() {
-  const [supabase, setSupabase] = useState<Status>(hasSupabase ? 'checking' : 'not set');
-  const [backend, setBackend] = useState<Status>(env.apiUrl ? 'checking' : 'not set');
-
-  useEffect(() => {
-    if (hasSupabase) {
-      ping(`${env.supabaseUrl}/auth/v1/settings`, { apikey: env.supabasePublishableKey }).then(setSupabase);
-    }
-    if (env.apiUrl) ping(`${env.apiUrl}/health`).then(setBackend);
-  }, []);
+  const name: string = user.user_metadata.full_name ?? user.user_metadata.name ?? 'Rider';
+  const photo: string | undefined = user.user_metadata.avatar_url;
 
   return (
-    <View className="flex-1 justify-center bg-asphalt px-6">
-      <Text className="text-5xl font-extrabold text-crisp">
-        Rev<Text className="text-rev">Crew</Text>
-      </Text>
-      <Text className="mt-2 text-base text-muted">Setup check</Text>
-      <View className="mt-8 rounded-2xl bg-surface px-5 py-2">
-        <Row label="Supabase" status={supabase} />
-        <Row label="Backend" status={backend} />
-      </View>
-    </View>
-  );
-}
-
-function Row({ label, status }: { label: string; status: Status }) {
-  return (
-    <View className="flex-row justify-between py-3">
-      <Text className="text-lg text-crisp">{label}</Text>
-      <Text className={`text-lg font-semibold ${status === 'ok' ? 'text-green-400' : 'text-rev'}`}>{status}</Text>
+    <View
+      className="w-full max-w-[480px] flex-1 self-center bg-asphalt px-6"
+      style={{ paddingTop: insets.top + 32, paddingBottom: insets.bottom + 28 }}>
+      <Animated.View entering={FadeInDown.duration(600)}>
+        <Text className="font-body text-xl text-muted">Welcome to the crew,</Text>
+        <Text className="pr-2 font-display text-5xl text-crisp">{name.split(' ')[0]}</Text>
+        <View className="mt-8 flex-row items-center rounded-3xl bg-surface p-5">
+          {photo ? (
+            <Image source={photo} style={{ width: 56, height: 56, borderRadius: 28 }} transition={200} />
+          ) : (
+            <View className="h-14 w-14 items-center justify-center rounded-full bg-rev">
+              <Text className="font-strong text-2xl text-asphalt">{name[0]}</Text>
+            </View>
+          )}
+          <View className="ml-4 flex-1">
+            <Text className="font-strong text-lg text-crisp" numberOfLines={1}>
+              {name}
+            </Text>
+            <Text className="font-body text-base text-muted" numberOfLines={1}>
+              {user.email}
+            </Text>
+          </View>
+        </View>
+      </Animated.View>
+      <View className="flex-1" />
+      <Pressable accessibilityRole="button" onPress={signOut} className="h-14 items-center justify-center rounded-2xl bg-surface active:opacity-70">
+        <Text className="font-strong text-lg text-crisp">Sign out</Text>
+      </Pressable>
     </View>
   );
 }

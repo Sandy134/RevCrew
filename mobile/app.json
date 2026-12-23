@@ -42,7 +42,17 @@
           "imageWidth": 76
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-dev-client",
+        {
+          "showMenuAtLaunch": false,
+          "skipOnboarding": true,
+          "toolsButton": false
+        }
+      ],
+      "./plugins/with-debug-keystore",
+      "./plugins/with-short-object-paths"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -17,7 +17,7 @@
 
 ## Tech Stack (Zero-Cost Production Architecture)
 - **Monorepo Structure:**
-  - `/mobile`: React Native Expo (TypeScript) + Expo Router + NativeWind (Tailwind CSS) + `react-native-reanimated` + `expo-audio` + `react-native-maps` + `expo-location` + `expo-image-manipulator` + `expo-notifications`.
+  - `/mobile`: React Native Expo (TypeScript) + Expo Router + NativeWind (Tailwind CSS) + `react-native-reanimated` + `expo-audio` + `react-native-maps` + `expo-location` + `expo-image-manipulator` + `expo-notifications`. The phone runs RevCrew's own development build (`expo-dev-client`), not Expo Go; rebuild it after adding a native library (steps in `README.md`).
   - `/backend`: Python FastAPI + Pydantic v2 + `supabase` + `langhchain` (pointed at OpenRouter) + `exponent-server-sdk`. Future scaling should be kept in mind to make it agentic
   - `/supabase`: `schema.sql` with tables, indexes, PostGIS functions, and Row Level Security (RLS).
 - **Database, Auth, Storage & Realtime:** Supabase Free Tier (PostgreSQL + PostGIS, Google OAuth only, Storage with client-side image compression max 1080px / 0.7 quality, Realtime channels for group chat and live GPS).
@@ -31,7 +31,7 @@
 
 - [ ] **Module 1: Intro Animation, Google Login & Rider Profile**
   - [x] **1.1 Intro Animation** — Cinematic intro shown only on the first launch after install: ADV bike rides in from the left through snowy mountains -> stops at the center -> rider blips the throttle (sound + haptics) -> "Hello Rider" -> rides off right. Built with `@shopify/react-native-skia` in `mobile/src/components/intro`; the artwork is rendered with Blender from `mobile/scripts/intro-art`, and the engine sound comes from `mobile/scripts/make_engine_sound.py`.
-  - [ ] **1.2 Google Sign-In** — Google Sign-In only, via Supabase Auth. The session is remembered, so the rider is not asked to log in every time the app opens.
+  - [x] **1.2 Google Sign-In** — Google Sign-In only, via Supabase Auth. Uses Android's native account sheet (`react-native-nitro-google-signin`); the browser flow is only for testing on the PC. The session is remembered, so the rider is not asked to log in every time the app opens.
   - [ ] **1.3 Rider Profile** — Profile setup & edit (Name, Nickname, Bike Model, Experience in km, Age, Gender, Rider Type: `Tourer`, `Off-roader`, `City/Commuter`, `Sport/Track`).
 - [ ] **Module 2: Ride Rooms, Nearby Push Alerts & Realtime Chat**
   - [ ] **2.1 Create Ride Post** — Title, Start/Destination coordinates (able to select directly from maps), Date/Time, Max Riders, Ride Type.

@@ -1,7 +1,16 @@
 import '../global.css';
 
-import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import { Kanit_400Regular } from '@expo-google-fonts/kanit/400Regular';
+import { Kanit_500Medium } from '@expo-google-fonts/kanit/500Medium';
+import { Kanit_800ExtraBold_Italic } from '@expo-google-fonts/kanit/800ExtraBold_Italic';
+import { useFonts } from 'expo-font';
+import { DarkTheme, SplashScreen, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+
+import { SessionProvider, useSession } from '@/lib/session';
+
+SplashScreen.preventAutoHideAsync();
 
 const theme = {
   ...DarkTheme,
@@ -15,10 +24,35 @@ const theme = {
 };
 
 export default function RootLayout() {
+  const [loaded, failed] = useFonts({ Kanit_400Regular, Kanit_500Medium, Kanit_800ExtraBold_Italic });
+  const ready = loaded || failed !== null;
+
+  useEffect(() => {
+    if (ready) SplashScreen.hide();
+  }, [ready]);
+
+  if (!ready) return null;
   return (
     <ThemeProvider value={theme}>
-      <Stack screenOptions={{ headerShown: false }} />
+      <SessionProvider>
+        <Screens />
+      </SessionProvider>
       <StatusBar style="light" />
     </ThemeProvider>
+  );
+}
+
+function Screens() {
+  const signedIn = useSession() !== null;
+  return (
+    <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
+      <Stack.Protected guard={signedIn}>
+        <Stack.Screen name="index" />
+      </Stack.Protected>
+      <Stack.Protected guard={!signedIn}>
+        <Stack.Screen name="sign-in" />
+      </Stack.Protected>
+      <Stack.Screen name="auth-callback" />
+    </Stack>
   );
 }
