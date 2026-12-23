@@ -104,6 +104,14 @@ create table public.rides (
   destination_lat   double precision not null check (destination_lat between -90 and 90),
   destination_lng   double precision not null check (destination_lng between -180 and 180),
   starts_at         timestamptz not null,
+  ends_at           timestamptz check (ends_at > starts_at), -- planned; ended_at is when it really ended
+  distance_km       numeric(7, 1) check (distance_km between 0 and 20000), -- by road, the whole route
+  riding_min        integer check (riding_min between 0 and 100000), -- minutes on the bike, without breaks
+  -- [{name, lat, lng, back}] in riding order. back = after the destination, on the way home.
+  stops             jsonb not null default '[]'
+                      check (jsonb_typeof(stops) = 'array' and char_length(stops::text) <= 5000),
+  round_trip        boolean not null default false, -- ends back at the start
+  route             text check (char_length(route) <= 20000), -- encoded polyline, 5 decimals
   max_riders        smallint not null default 10 check (max_riders between 2 and 100),
   status            public.ride_status not null default 'open',
   started_at        timestamptz,
@@ -619,10 +627,12 @@ grant select, delete on public.push_tokens to authenticated;
 
 grant select on public.rides to authenticated;
 grant insert (title, description, ride_type, start_name, start_lat, start_lng,
-              destination_name, destination_lat, destination_lng, starts_at, max_riders)
+              destination_name, destination_lat, destination_lng, starts_at, max_riders,
+              ends_at, distance_km, route, stops, round_trip, riding_min)
   on public.rides to authenticated;
 grant update (title, description, ride_type, start_name, start_lat, start_lng,
-              destination_name, destination_lat, destination_lng, starts_at, max_riders, status)
+              destination_name, destination_lat, destination_lng, starts_at, max_riders, status,
+              ends_at, distance_km, route, stops, round_trip, riding_min)
   on public.rides to authenticated;
 
 grant select, delete on public.ride_members to authenticated;

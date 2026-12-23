@@ -1,9 +1,10 @@
-import { selectionAsync } from 'expo-haptics';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { Chip } from '@/components/ui/chip';
 import { Icon } from '@/components/ui/icon';
+import { OptionCard } from '@/components/ui/option-card';
+import { Problem } from '@/components/ui/problem';
 import { TextField } from '@/components/ui/text-field';
 import { formatKm, GENDERS, LIMITS, onlyDigits, RIDER_TYPES, type Draft, type Problems } from '@/lib/rider';
 
@@ -82,30 +83,9 @@ export function BikeField({ draft, problems, onChange }: FieldProps) {
 export function RiderTypeField({ draft, problems, onChange }: FieldProps) {
   return (
     <View accessibilityRole="radiogroup" className="gap-3">
-      {RIDER_TYPES.map(({ value, label, about, icon }) => {
-        const selected = draft.riderType === value;
-        return (
-          <Pressable
-            key={value}
-            accessibilityRole="radio"
-            aria-checked={selected}
-            accessibilityLabel={`${label}. ${about}`}
-            onPress={() => {
-              selectionAsync().catch(() => {});
-              onChange({ riderType: value });
-            }}
-            className={`flex-row items-center rounded-3xl border-2 p-4 active:opacity-80 ${selected ? 'border-rev bg-[#2A1C18]' : 'border-transparent bg-surface'}`}>
-            <View className={`h-14 w-14 items-center justify-center rounded-2xl ${selected ? 'bg-rev' : 'bg-[#242A33]'}`}>
-              <Icon source={icon} size={30} color={selected ? '#0D0F12' : '#F8FAFC'} />
-            </View>
-            <View className="ml-4 flex-1">
-              <Text className="font-strong text-lg text-crisp">{label}</Text>
-              <Text className="font-body text-sm text-slate-300">{about}</Text>
-            </View>
-            {selected && <Icon source={require('../../../assets/images/icons/check.svg')} color="#FF5A1F" />}
-          </Pressable>
-        );
-      })}
+      {RIDER_TYPES.map(({ value, ...type }) => (
+        <OptionCard key={value} {...type} selected={draft.riderType === value} onPress={() => onChange({ riderType: value })} />
+      ))}
       <Problem text={problems.riderType} />
     </View>
   );
@@ -166,14 +146,5 @@ export function AboutFields({ draft, problems, onChange }: FieldProps) {
         <Problem text={problems.gender} />
       </View>
     </View>
-  );
-}
-
-function Problem({ text }: { text?: string }) {
-  if (!text) return null;
-  return (
-    <Text accessibilityLiveRegion="polite" className="mt-2 font-body text-sm text-orange-300">
-      {text}
-    </Text>
   );
 }

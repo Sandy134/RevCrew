@@ -68,6 +68,12 @@
       ],
       "expo-asset",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "RevCrew uses your location to centre the map when you plan a ride."
+        }
+      ],
+      [
         "expo-dev-client",
         {
           "showMenuAtLaunch": false,
@@ -76,7 +82,8 @@
         }
       ],
       "./plugins/with-debug-keystore",
-      "./plugins/with-short-object-paths"
+      "./plugins/with-short-object-paths",
+      "@maplibre/maplibre-react-native"
     ],
     "experiments": {
       "typedRoutes": true,

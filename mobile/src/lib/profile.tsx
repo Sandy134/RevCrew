@@ -1,12 +1,12 @@
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 
 import { isNewPhoto, photoBytes } from './photo';
+import { withTimeout } from './request';
 import { toUpdate, type Draft, type Profile } from './rider';
 import { useSession } from './session';
 import { supabase } from './supabase';
 
 const CACHE_KEY = 'revcrew.profile';
-const TIMEOUT_MS = 15_000;
 const PHOTO_TIMEOUT_MS = 45_000;
 
 type ProfileState = {
@@ -111,23 +111,6 @@ async function deleteOldPhotos(userId: string, inUse: string | null) {
   if (old.length === 0) return;
   const removed = await supabase.storage.from('avatars').remove(old);
   if (removed.error) throw removed.error;
-}
-
-/** Weak signal can leave a request hanging forever, so give up after a while. */
-async function withTimeout<T>(request: (signal: AbortSignal) => PromiseLike<T>, ms = TIMEOUT_MS): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error('Timed out'));
-      controller.abort();
-    }, ms);
-  });
-  try {
-    return await Promise.race([request(controller.signal), timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function readCache(): Profile | null {
