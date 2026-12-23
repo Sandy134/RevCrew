@@ -41,7 +41,7 @@ const STEPS: Step[] = [
   },
   {
     title: 'Who’s in?',
-    about: 'Name your ride and set the size of the crew.',
+    about: 'Name your ride, give it a face and set the size of the crew.',
     asks: ['title', 'maxRiders'],
     fields: (props) => <CrewFields {...props} />,
   },

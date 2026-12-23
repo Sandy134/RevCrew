@@ -1,3 +1,4 @@
+import { isNewPhoto, photoUrl, uploadPhoto } from './photo';
 import { DROPPED_PIN, kmBetween, type Place, type Point } from './places';
 import { withTimeout } from './request';
 import type { Profile } from './rider';
@@ -32,6 +33,8 @@ export type RideInfo = {
   round_trip?: boolean;
   /** The road as an encoded line. */
   route: string | null;
+  /** Its file in the ride-photos bucket, or a photo that isn't uploaded yet. Null for the app's own look. */
+  photo_path: string | null;
   /** Including the host. */
   max_riders: number;
 };
@@ -84,6 +87,8 @@ export type RideDraft = {
   rideType: RideType | null;
   title: string;
   maxRiders: number;
+  /** Like `photo_path` of a ride. */
+  photo: string | null;
 };
 
 // These match the checks on public.rides in supabase/schema.sql.
@@ -101,6 +106,7 @@ export const EMPTY_RIDE: RideDraft = {
   rideType: null,
   title: '',
   maxRiders: 10,
+  photo: null,
 };
 
 export type RideProblems = Partial<Record<keyof RideDraft, string>>;
@@ -143,8 +149,13 @@ export function toRide(draft: RideDraft, road: Road | null): RideInfo {
     distance_km: road && Math.round(road.km * 10) / 10,
     route: road && encodeLine(road.line),
     max_riders: draft.maxRiders,
+    photo_path: draft.photo,
   };
 }
+
+/** What to show as the photo of a ride, or null if it has none. */
+export const ridePhoto = ({ photo_path }: Pick<RideInfo, 'photo_path'>) =>
+  photo_path && (isNewPhoto(photo_path) ? photo_path : photoUrl('ride-photos', photo_path));
 
 const samePlace = (a: Point | null, b: Point | null) => a !== null && b !== null && kmBetween(a, b) < 0.1;
 
@@ -182,6 +193,17 @@ export function withDay(draft: RideDraft, day: Date): Partial<RideDraft> {
   return { day, endDay: addDays(day, nights) };
 }
 
+/** The last upload, so trying again after a failed save doesn't upload the same photo twice. */
+let lastUpload: { photo: string; path: string } | null = null;
+
+/** The ride as the database keeps it: a new photo is uploaded first. */
+async function withUploadedPhoto(ride: RideInfo, hostId: string): Promise<RideInfo> {
+  const photo = ride.photo_path;
+  if (!photo || !isNewPhoto(photo)) return ride;
+  if (lastUpload?.photo !== photo) lastUpload = { photo, path: await uploadPhoto('ride-photos', hostId, photo) };
+  return { ...ride, photo_path: lastUpload.path };
+}
+
 /** Saves the ride. Pass `again` after a failed try, which may have reached the server without us hearing back. */
 export async function postRide(ride: RideInfo, hostId: string, again: boolean) {
   if (again) {
@@ -196,8 +218,10 @@ export async function postRide(ride: RideInfo, hostId: string, again: boolean) {
     if (error) throw error;
     if (data.length > 0) return;
   }
-  const { error } = await withTimeout((signal) => supabase.from('rides').insert(ride).abortSignal(signal));
+  const saved = await withUploadedPhoto(ride, hostId);
+  const { error } = await withTimeout((signal) => supabase.from('rides').insert(saved).abortSignal(signal));
   if (error) throw error;
+  lastUpload = null; // the next ride gets its own file, even with the same photo
 }
 
 /** Riders in a ride, and who hosts it, come along with every ride we load. */
@@ -292,7 +316,16 @@ export async function leaveRide(id: string, userId: string) {
 /** Only the host can do this. The rider can join again, unless the host blocks them. */
 export const removeRider = leaveRide;
 
-export const updateRide = (id: string, ride: RideInfo) => changeOpenRide(id, ride);
+export async function updateRide({ id, host_id, photo_path: before }: Ride, ride: RideInfo) {
+  const saved = await withUploadedPhoto(ride, host_id);
+  await changeOpenRide(id, saved);
+  lastUpload = null;
+  if (!before || before === saved.photo_path) return;
+  supabase.storage
+    .from('ride-photos')
+    .remove([before])
+    .then(({ error }) => error && console.warn('Could not delete the old ride photo:', error));
+}
 export const cancelRide = (id: string) => changeOpenRide(id, { status: 'cancelled' });
 
 async function changeOpenRide(id: string, change: RideInfo | { status: 'cancelled' }) {
@@ -326,6 +359,7 @@ export function toRideDraft(ride: RideInfo): RideDraft {
     rideType: ride.ride_type,
     title: ride.title,
     maxRiders: ride.max_riders,
+    photo: ride.photo_path,
   };
 }
 

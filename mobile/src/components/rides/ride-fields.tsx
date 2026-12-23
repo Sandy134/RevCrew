@@ -12,6 +12,8 @@ import type { Place } from '@/lib/places';
 import { formatDistance, formatRidingTime, pathOf, RIDE_LIMITS, RIDE_TYPES, type PlaceTarget, type RideDraft, type RideProblems } from '@/lib/rides';
 import { straightKm, useRoad } from '@/lib/roads';
 
+import { RidePhotoField } from './ride-photo-field';
+
 export type RideFieldProps = {
   draft: RideDraft;
   /** Only the problems that should be visible right now. */
@@ -189,6 +191,7 @@ export function CrewFields({ draft, problems, onChange }: RideFieldProps) {
         autoCapitalize="sentences"
         placeholder="Sunday sunrise run"
       />
+      <RidePhotoField draft={draft} onChange={onChange} />
       <View>
         <Text className="mb-2 font-strong text-base text-slate-300">Most riders, including you</Text>
         <View className="mb-4 flex-row items-center justify-between rounded-3xl bg-surface p-4">

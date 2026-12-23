@@ -1,13 +1,13 @@
 import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-native';
 
+import { RideTile } from '@/components/rides/ride-tile';
 import { Button } from '@/components/ui/button';
 import { Count } from '@/components/ui/count';
-import { Icon } from '@/components/ui/icon';
 import { TabPage } from '@/components/ui/tab-page';
 import { activeAt, timeOf, type ChatSummary } from '@/lib/chat';
 import { useChats } from '@/lib/chats';
-import { formatTime, RIDE_TYPES } from '@/lib/rides';
+import { formatTime } from '@/lib/rides';
 import { useSession } from '@/lib/session';
 
 export default function ChatsScreen() {
@@ -50,7 +50,6 @@ function Chats({ userId }: { userId: string }) {
 function ChatRow({ chat, userId }: { chat: ChatSummary; userId: string }) {
   const [last] = chat.last;
   const unread = chat.unread > 0;
-  const type = RIDE_TYPES.find(({ value }) => value === chat.ride_type);
   const sender = last && (last.sender_id === userId ? 'You' : (last.sender?.nickname?.split(' ')[0] ?? 'Rider')); // short, to leave room for the message
   const preview = last ? `${sender}: ${last.body}` : 'No messages yet. Say hi to the crew';
 
@@ -60,9 +59,7 @@ function ChatRow({ chat, userId }: { chat: ChatSummary; userId: string }) {
       accessibilityLabel={`${chat.title}. ${unread ? `${chat.unread} unread. ` : ''}${preview}`}
       onPress={() => router.push({ pathname: '/ride/[id]', params: { id: chat.id, tab: 'chat' } })}
       className="flex-row items-center rounded-3xl bg-surface p-4 active:opacity-70">
-      <View className={`h-14 w-14 items-center justify-center rounded-2xl ${unread ? 'bg-rev' : 'bg-[#242A33]'}`}>
-        {type && <Icon source={type.icon} size={30} color={unread ? '#0D0F12' : '#F8FAFC'} />}
-      </View>
+      <RideTile ride={chat} lit={unread} />
       <View className="ml-4 flex-1">
         <View className="flex-row items-center gap-3">
           <Text className="flex-1 font-strong text-lg text-crisp" numberOfLines={1}>

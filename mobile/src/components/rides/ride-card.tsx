@@ -1,9 +1,12 @@
+import { Image } from 'expo-image';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
-import { formatDay, formatDistance, formatRidingTime, formatTime, RIDE_TYPES, savedStops, tripDays, tripLength, type RideInfo } from '@/lib/rides';
+import { formatDay, formatDistance, formatRidingTime, formatTime, RIDE_TYPES, ridePhoto, savedStops, tripDays, tripLength, type RideInfo } from '@/lib/rides';
 
 const GLOW = 'linear-gradient(135deg, #FF5A1F40 0%, #FF5A1F0D 40%, #181C2200 65%)';
+// Darkens the top a little, and blends the photo into the card below.
+const FADE = 'linear-gradient(to bottom, #0D0F1240 0%, #181C2200 35%, #181C2266 65%, #181C22 100%)';
 
 type Props = {
   ride: RideInfo;
@@ -20,16 +23,23 @@ export function RideCard({ ride, host, riders, cancelled = false }: Props) {
   const startsAt = new Date(ride.starts_at);
   const endsAt = ride.ends_at ? new Date(ride.ends_at) : null;
   const stops = savedStops(ride);
+  const photo = ridePhoto(ride);
 
   return (
     <View className="overflow-hidden rounded-[32px] border border-slate-700 bg-surface">
-      <View style={[StyleSheet.absoluteFill, { backgroundImage: GLOW, pointerEvents: 'none' }]} />
+      {!photo && <View style={[StyleSheet.absoluteFill, { backgroundImage: GLOW, pointerEvents: 'none' }]} />}
       {type && (
         <View style={{ position: 'absolute', right: -20, top: -16, opacity: 0.07, pointerEvents: 'none' }}>
           <Icon source={type.icon} size={150} />
         </View>
       )}
-      <View className="p-6">
+      {photo && (
+        <View>
+          <Image source={photo} accessible={false} transition={250} style={{ width: '100%', aspectRatio: 16 / 9 }} />
+          <View style={[StyleSheet.absoluteFill, { backgroundImage: FADE, pointerEvents: 'none' }]} />
+        </View>
+      )}
+      <View className="p-6" style={photo ? { marginTop: -56, paddingTop: 0 } : undefined}>
         {type && (
           <View className="flex-row flex-wrap gap-2">
             <View className="flex-row items-center rounded-full bg-rev px-4 py-1.5">
@@ -97,7 +107,7 @@ function Stop({ name, label, dot, first = false }: { name: string; label: string
 
 function Tag({ text }: { text: string }) {
   return (
-    <View className="justify-center rounded-full border border-slate-500 px-4 py-1.5">
+    <View className="justify-center rounded-full border border-slate-500 bg-[#0D0F1299] px-4 py-1.5">
       <Text className="font-strong text-sm text-crisp">{text}</Text>
     </View>
   );

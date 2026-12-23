@@ -173,7 +173,7 @@ export async function undoPayment(id: string) {
 
 // ---------- Past rides ----------
 
-export type PastRide = Pick<Ride, 'id' | 'title' | 'status' | 'ride_type' | 'starts_at' | 'ends_at' | 'host_id'> & {
+export type PastRide = Pick<Ride, 'id' | 'title' | 'status' | 'ride_type' | 'starts_at' | 'ends_at' | 'host_id' | 'photo_path'> & {
   /** Whether it has any expenses. */
   shared: boolean;
   /** What this rider is owed, or owes if it is negative. */
@@ -186,7 +186,7 @@ export async function fetchPastRides(userId: string): Promise<PastRide[]> {
     withTimeout((signal) =>
       supabase
         .from('rides')
-        .select('id, title, status, ride_type, starts_at, ends_at, host_id, mine:ride_members!inner(user_id), expenses(id)')
+        .select('id, title, status, ride_type, starts_at, ends_at, host_id, photo_path, mine:ride_members!inner(user_id), expenses(id)')
         .eq('mine.user_id', userId)
         .limit(1, { referencedTable: 'expenses' })
         .order('starts_at', { ascending: false })

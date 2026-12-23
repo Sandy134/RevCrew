@@ -3,11 +3,12 @@ import { useCallback, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { Meter, resetDay } from '@/components/planner/credits';
+import { RideTile } from '@/components/rides/ride-tile';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { TabPage } from '@/components/ui/tab-page';
 import { FEW_CREDITS, fetchCredits, fetchPlanStates, type Credits } from '@/lib/planner';
-import { fetchMyRides, formatDay, RIDE_TYPES, tripLength, type Ride } from '@/lib/rides';
+import { fetchMyRides, formatDay, tripLength, type Ride } from '@/lib/rides';
 import { useSession } from '@/lib/session';
 import { useFresh } from '@/lib/use-fresh';
 
@@ -118,13 +119,10 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function RideRow({ ride, state, done, onPress }: { ride: Ride; state: string; done: boolean; onPress: () => void }) {
-  const type = RIDE_TYPES.find(({ value }) => value === ride.ride_type);
   const startsAt = new Date(ride.starts_at);
   return (
     <Pressable accessibilityRole="button" accessibilityHint="Opens the plan" onPress={onPress} className="flex-row items-center rounded-3xl bg-surface p-4 active:opacity-70">
-      <View className={`h-14 w-14 items-center justify-center rounded-2xl ${done ? 'bg-rev' : 'bg-[#242A33]'}`}>
-        {type && <Icon source={type.icon} size={30} color={done ? '#0D0F12' : '#F8FAFC'} />}
-      </View>
+      <RideTile ride={ride} lit={done} />
       <View className="mx-4 flex-1">
         <Text className="font-strong text-lg text-crisp" numberOfLines={1}>
           {ride.title}

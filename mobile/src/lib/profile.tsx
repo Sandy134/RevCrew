@@ -1,13 +1,12 @@
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 
-import { isNewPhoto, photoBytes } from './photo';
+import { isNewPhoto, photoUrl, uploadPhoto } from './photo';
 import { withTimeout } from './request';
 import { toUpdate, type Draft, type Profile } from './rider';
 import { useSession } from './session';
 import { supabase } from './supabase';
 
 const CACHE_KEY = 'revcrew.profile';
-const PHOTO_TIMEOUT_MS = 45_000;
 
 type ProfileState = {
   /** Null while signed out, or until the profile has been loaded for the first time on this phone. */
@@ -64,7 +63,7 @@ export function ProfileProvider({ children }: PropsWithChildren) {
   const save = useCallback(
     async (draft: Draft) => {
       if (!userId) throw new Error('Not signed in');
-      const photo = draft.photo && isNewPhoto(draft.photo) ? await uploadPhoto(userId, draft.photo) : draft.photo;
+      const photo = draft.photo && isNewPhoto(draft.photo) ? photoUrl('avatars', await uploadPhoto('avatars', userId, draft.photo)) : draft.photo;
       const update = { ...toUpdate(draft), avatar_url: photo };
       const { data, error } = await withTimeout((signal) =>
         supabase.from('profiles').update(update).eq('id', userId).select('*').abortSignal(signal).single<Profile>(),
@@ -90,17 +89,6 @@ async function fetchProfile(userId: string) {
   );
   if (error) throw error;
   return data;
-}
-
-/** Every photo gets a new name, so phones that saved the old one don't keep showing it. */
-async function uploadPhoto(userId: string, photo: string) {
-  const path = `${userId}/${Date.now()}.jpg`;
-  const { error } = await withTimeout(
-    () => supabase.storage.from('avatars').upload(path, photoBytes(photo), { contentType: 'image/jpeg', cacheControl: '31536000' }),
-    PHOTO_TIMEOUT_MS,
-  );
-  if (error) throw error;
-  return supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl;
 }
 
 /** Removes everything in the rider's own photo folder except the photo in use. */

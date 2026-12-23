@@ -103,7 +103,7 @@ function EditRide({ ride }: { ride: Ride }) {
     try {
       const path = pathOf(draft);
       const road = path && (await roadThrough(path).catch(() => null));
-      await updateRide(ride.id, toRide(draft, road));
+      await updateRide(ride, toRide(draft, road));
       notificationAsync(NotificationFeedbackType.Success).catch(() => {});
       leave();
     } catch (error) {

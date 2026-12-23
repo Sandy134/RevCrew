@@ -3,10 +3,11 @@ import { useCallback } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { RideTile } from '@/components/rides/ride-tile';
 import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
-import { formatDay, RIDE_TYPES } from '@/lib/rides';
+import { formatDay } from '@/lib/rides';
 import { useSession } from '@/lib/session';
 import { fetchPastRides, formatMoney, type PastRide } from '@/lib/split';
 import { useFresh } from '@/lib/use-fresh';
@@ -63,7 +64,6 @@ function PastRides({ userId }: { userId: string }) {
 
 function PastRideRow({ ride }: { ride: PastRide }) {
   const { net, shared } = ride;
-  const type = RIDE_TYPES.find(({ value }) => value === ride.ride_type);
   const [standing, color] =
     net > 0 ? [`You get ${formatMoney(net)}`, 'text-gain'] : net < 0 ? [`You owe ${formatMoney(net)}`, 'text-orange-300'] : [shared ? 'Settled' : 'No expenses', 'text-muted'];
   return (
@@ -71,7 +71,7 @@ function PastRideRow({ ride }: { ride: PastRide }) {
       accessibilityRole="button"
       onPress={() => router.push({ pathname: '/ride/[id]', params: { id: ride.id, tab: 'split' } })}
       className="flex-row items-center rounded-3xl bg-surface p-4 active:opacity-70">
-      <View className="h-14 w-14 items-center justify-center rounded-2xl bg-[#242A33]">{type && <Icon source={type.icon} size={30} />}</View>
+      <RideTile ride={ride} />
       <View className="mx-4 flex-1">
         <Text className="font-strong text-lg text-crisp" numberOfLines={1}>
           {ride.title}

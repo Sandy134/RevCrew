@@ -119,6 +119,9 @@ create table public.rides (
                       check (jsonb_typeof(stops) = 'array' and char_length(stops::text) <= 5000),
   round_trip        boolean not null default false, -- ends back at the start
   route             text check (char_length(route) <= 20000), -- encoded polyline, 5 decimals
+  -- The file in the ride-photos bucket: <host id>/<file>.jpg. Null = the app's own look.
+  -- Not a link, so a ride can never load a picture from somewhere else.
+  photo_path        text check (photo_path ~ '^[0-9a-f-]{36}/[0-9]+\.jpg$' and split_part(photo_path, '/', 1) = host_id::text),
   max_riders        smallint not null default 10 check (max_riders between 2 and 100),
   status            public.ride_status not null default 'open',
   started_at        timestamptz,
@@ -616,7 +619,7 @@ begin
       from public.planner_messages m where m.id = new.target_id
     )
     when 'ride' then (
-      select jsonb_build_object('host_id', r.host_id, 'title', r.title, 'description', r.description)
+      select jsonb_build_object('host_id', r.host_id, 'title', r.title, 'description', r.description, 'photo_path', r.photo_path)
       from public.rides r where r.id = new.target_id
     )
     when 'user' then (
@@ -1030,11 +1033,11 @@ grant select, delete on public.push_tokens to authenticated;
 grant select on public.rides to authenticated;
 grant insert (title, description, ride_type, start_name, start_lat, start_lng,
               destination_name, destination_lat, destination_lng, starts_at, max_riders,
-              ends_at, distance_km, route, stops, round_trip, riding_min)
+              ends_at, distance_km, route, stops, round_trip, riding_min, photo_path)
   on public.rides to authenticated;
 grant update (title, description, ride_type, start_name, start_lat, start_lng,
               destination_name, destination_lat, destination_lng, starts_at, max_riders, status,
-              ends_at, distance_km, route, stops, round_trip, riding_min)
+              ends_at, distance_km, route, stops, round_trip, riding_min, photo_path)
   on public.rides to authenticated;
 
 grant select, delete on public.ride_members to authenticated;
@@ -1282,21 +1285,22 @@ create policy "ride members send on ride channels" on realtime.messages for inse
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values
   ('avatars', 'avatars', true, 1048576, array['image/jpeg', 'image/png', 'image/webp']),
+  ('ride-photos', 'ride-photos', true, 1048576, array['image/jpeg']),
   ('listing-photos', 'listing-photos', true, 2097152, array['image/jpeg', 'image/png', 'image/webp']);
 
 create policy "read own files" on storage.objects for select to authenticated
-  using (bucket_id in ('avatars', 'listing-photos')
+  using (bucket_id in ('avatars', 'ride-photos', 'listing-photos')
          and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "upload own files" on storage.objects for insert to authenticated
-  with check (bucket_id in ('avatars', 'listing-photos')
+  with check (bucket_id in ('avatars', 'ride-photos', 'listing-photos')
               and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "replace own files" on storage.objects for update to authenticated
-  using (bucket_id in ('avatars', 'listing-photos')
+  using (bucket_id in ('avatars', 'ride-photos', 'listing-photos')
          and (storage.foldername(name))[1] = (select auth.uid())::text)
-  with check (bucket_id in ('avatars', 'listing-photos')
+  with check (bucket_id in ('avatars', 'ride-photos', 'listing-photos')
               and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "delete own files" on storage.objects for delete to authenticated
-  using (bucket_id in ('avatars', 'listing-photos')
+  using (bucket_id in ('avatars', 'ride-photos', 'listing-photos')
          and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 commit;

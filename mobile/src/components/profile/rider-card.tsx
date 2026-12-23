@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
 import { formatKm, RIDER_TYPES, type ProfileUpdate } from '@/lib/rider';
@@ -8,9 +8,9 @@ import { FounderBadge } from './founder-badge';
 
 const GLOW = 'linear-gradient(135deg, #FF5A1F59 0%, #FF5A1F14 38%, #181C2200 62%)';
 
-type Props = { rider: ProfileUpdate; photo: string | null; founder?: boolean };
+type Props = { rider: ProfileUpdate; photo: string | null; founder?: boolean; /** Puts a pencil on the photo. */ onEdit?: () => void };
 
-export function RiderCard({ rider, photo, founder = false }: Props) {
+export function RiderCard({ rider, photo, founder = false, onEdit }: Props) {
   const type = RIDER_TYPES.find(({ value }) => value === rider.rider_type);
 
   return (
@@ -23,7 +23,21 @@ export function RiderCard({ rider, photo, founder = false }: Props) {
       )}
 
       <View className="p-6">
-        <Avatar photo={photo} name={rider.nickname ?? ''} ring={founder ? '#FFC83D' : undefined} />
+        <Pressable
+          accessibilityRole={onEdit && 'button'}
+          accessibilityLabel={onEdit && 'Edit profile'}
+          accessible={onEdit !== undefined}
+          disabled={!onEdit}
+          onPress={onEdit}
+          hitSlop={8}
+          className="self-start active:opacity-80">
+          <Avatar photo={photo} name={rider.nickname ?? ''} ring={founder ? '#FFC83D' : undefined} />
+          {onEdit && (
+            <View className="absolute -right-2 bottom-0 h-10 w-10 items-center justify-center rounded-full border-4 border-surface bg-rev">
+              <Icon source={require('../../../assets/images/icons/pencil.svg')} size={18} color="#0D0F12" />
+            </View>
+          )}
+        </Pressable>
 
         <Text className="mt-4 pr-2 font-display text-4xl text-crisp" numberOfLines={2} adjustsFontSizeToFit maxFontSizeMultiplier={1.2}>
           {rider.nickname}

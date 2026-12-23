@@ -5,14 +5,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Count } from '@/components/ui/count';
 import { Icon } from '@/components/ui/icon';
+import { NewRideButton } from '@/components/ui/new-ride-button';
 import { ChatsProvider, useChats } from '@/lib/chats';
 
-const TABS = [
+const LEFT = [
   { name: 'index', title: 'Home', icon: require('../../../assets/images/icons/home.svg') },
   { name: 'chats', title: 'Chats', icon: require('../../../assets/images/icons/chat.svg') },
+];
+const RIGHT = [
   { name: 'planner', title: 'Planner', icon: require('../../../assets/images/icons/planner.svg') },
   { name: 'market', title: 'Market', icon: require('../../../assets/images/icons/market.svg') },
-  { name: 'profile', title: 'Profile', icon: require('../../../assets/images/icons/person.svg') },
 ];
 
 export default function TabLayout() {
@@ -26,6 +28,26 @@ export default function TabLayout() {
 function TabBar() {
   const insets = useSafeAreaInsets();
   const unread = useChats().data?.reduce((sum, chat) => sum + chat.unread, 0) ?? 0;
+  const tab = ({ name, title, icon }: (typeof LEFT)[number]) => (
+    <Tabs.Screen
+      key={name}
+      name={name}
+      options={{
+        title,
+        tabBarAccessibilityLabel: name === 'chats' && unread > 0 ? `${title}, ${unread} unread` : undefined,
+        tabBarIcon: ({ color }) => (
+          <View>
+            <Icon source={icon} size={26} color={String(color)} />
+            {name === 'chats' && (
+              <View style={{ position: 'absolute', left: 18, top: -5 }}>
+                <Count count={unread} small />
+              </View>
+            )}
+          </View>
+        ),
+      }}
+    />
+  );
   return (
     <Tabs
       screenListeners={{ tabPress: () => void selectionAsync().catch(() => {}) }}
@@ -40,26 +62,9 @@ function TabBar() {
         // No grey ripple: the icon changes colour and the phone ticks instead.
         tabBarButton: ({ ref: _ref, android_ripple: _ripple, ...props }) => <Pressable {...props} />,
       }}>
-      {TABS.map(({ name, title, icon }) => (
-        <Tabs.Screen
-          key={name}
-          name={name}
-          options={{
-            title,
-            tabBarAccessibilityLabel: name === 'chats' && unread > 0 ? `${title}, ${unread} unread` : undefined,
-            tabBarIcon: ({ color }) => (
-              <View>
-                <Icon source={icon} size={26} color={String(color)} />
-                {name === 'chats' && (
-                  <View style={{ position: 'absolute', left: 18, top: -5 }}>
-                    <Count count={unread} small />
-                  </View>
-                )}
-              </View>
-            ),
-          }}
-        />
-      ))}
+      {LEFT.map(tab)}
+      <Tabs.Screen name="new-ride" options={{ tabBarButton: () => <NewRideButton /> }} />
+      {RIGHT.map(tab)}
     </Tabs>
   );
 }

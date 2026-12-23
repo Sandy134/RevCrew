@@ -56,6 +56,7 @@ function Screens() {
     <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
       <Stack.Protected guard={start === '/'} redirectTo={start}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="profile" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="edit-profile" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="ride-alerts" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="blocked-riders" options={{ animation: 'slide_from_right' }} />

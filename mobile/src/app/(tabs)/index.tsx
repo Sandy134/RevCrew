@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useCallback, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-native';
+import Animated, { FadeInLeft } from 'react-native-reanimated';
 
 import { AlertsPrompt } from '@/components/alerts/alerts-prompt';
 import { RideCard } from '@/components/rides/ride-card';
@@ -8,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { TabPage } from '@/components/ui/tab-page';
 import { fetchAlertSettings } from '@/lib/alerts';
+import { useHeadline } from '@/lib/headline';
+import { useProfile } from '@/lib/profile';
 import { pushPermission } from '@/lib/push';
 import { fetchMyRides, fetchOpenRides, type Ride } from '@/lib/rides';
 import { useSession } from '@/lib/session';
@@ -24,12 +27,14 @@ function Home({ userId }: { userId: string }) {
     return { mine, open, alertsOff };
   }, [userId]);
   const { data, failed, refreshing, refresh } = useFresh(load);
+  const nickname = useProfile().profile?.nickname;
 
   return (
     <TabPage
-      title="Where to next?"
+      greeting
+      title={nickname ? `Hey, ${nickname}` : 'Hey, rider'}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} colors={['#FF5A1F']} progressBackgroundColor="#181C22" tintColor="#FF5A1F" />}>
-      <Button label="Plan a ride" onPress={() => router.push('/create-ride')} />
+      <Headline />
       <View className="mt-8 gap-8">
         {failed && (
           <View className="gap-4 rounded-3xl bg-surface p-5">
@@ -41,7 +46,7 @@ function Home({ userId }: { userId: string }) {
         {data && (
           <>
             {data.alertsOff && <AlertsPrompt />}
-            <Section title="Your rides" empty="Nothing planned yet. Plan a ride, or join one below.">
+            <Section title="Your rides" empty="Nothing planned yet. Tap + to plan a ride, or join one below.">
               {data.mine.map((ride) => (
                 <RideLink key={ride.id} ride={ride} userId={userId} />
               ))}
@@ -56,6 +61,19 @@ function Home({ userId }: { userId: string }) {
         )}
       </View>
     </TabPage>
+  );
+}
+
+function Headline() {
+  const line = useHeadline();
+  const lastWord = line.lastIndexOf(' ') + 1;
+  return (
+    <Animated.View key={line} entering={FadeInLeft.duration(450)}>
+      <Text accessibilityRole="header" className="pr-2 font-display text-5xl leading-[56px] text-crisp" maxFontSizeMultiplier={1.1}>
+        {line.slice(0, lastWord)}
+        <Text className="text-rev">{line.slice(lastWord)}</Text>
+      </Text>
+    </Animated.View>
   );
 }
 

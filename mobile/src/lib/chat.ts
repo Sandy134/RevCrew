@@ -145,7 +145,7 @@ export const chatClosesAt = (ride: Pick<Ride, 'starts_at' | 'ends_at' | 'ended_a
 
 // ---------- The list of chats ----------
 
-export type ChatSummary = Pick<Ride, 'id' | 'title' | 'status' | 'ride_type' | 'starts_at' | 'ends_at' | 'ended_at'> & {
+export type ChatSummary = Pick<Ride, 'id' | 'title' | 'status' | 'ride_type' | 'starts_at' | 'ends_at' | 'ended_at' | 'photo_path'> & {
   crew: { user_id: string }[];
   mine: { joined_at: string }[];
   /** Only the newest message, or empty. */
@@ -160,7 +160,7 @@ export async function fetchChats(userId: string): Promise<ChatSummary[]> {
     supabase
       .from('rides')
       .select(
-        `id, title, status, ride_type, starts_at, ends_at, ended_at, crew:ride_members(user_id), mine:ride_members!inner(joined_at),
+        `id, title, status, ride_type, starts_at, ends_at, ended_at, photo_path, crew:ride_members(user_id), mine:ride_members!inner(joined_at),
          last:ride_messages(id, sender_id, body, created_at, sender:profiles!ride_messages_sender_id_fkey(nickname))`,
       )
       .eq('mine.user_id', userId)

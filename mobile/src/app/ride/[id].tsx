@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RoutePreview } from '@/components/map/route-preview';
 import { PlanTab } from '@/components/planner/plan-tab';
 import { RideCard } from '@/components/rides/ride-card';
+import { RideTile } from '@/components/rides/ride-tile';
 import { Chat, ChatMessage } from '@/components/room/chat';
 import { CrewList, nameOf } from '@/components/room/crew-list';
 import { SafetySheet, type Subject } from '@/components/room/safety-sheet';
@@ -78,10 +79,11 @@ export default function RideScreen() {
   );
 }
 
-function Header({ title, onReport }: { title: string; onReport?: () => void }) {
+function Header({ title, ride, onReport }: { title: string; ride?: Ride | Room; onReport?: () => void }) {
   return (
     <View className="flex-row items-center gap-4 px-6 pb-3">
       <BackButton onPress={goBack} />
+      {ride?.photo_path && <RideTile ride={ride} size={48} />}
       <Text accessibilityRole="header" className="flex-1 font-strong text-2xl text-crisp" numberOfLines={1}>
         {title}
       </Text>
@@ -152,6 +154,7 @@ function RideRoom({ room, split, itinerary, userId, blocked, opens = 'ride', onR
     <>
       <Header
         title={room.title}
+        ride={room}
         onReport={hosting ? undefined : () => setSubject({ target: 'ride', id: room.id, rider: { id: room.host_id, name: room.host?.nickname ?? 'the host' } })}
       />
       <View className="px-6 pb-2">

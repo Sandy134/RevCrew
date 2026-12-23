@@ -77,6 +77,11 @@ Every night at 2:00 am (India), the `delete-old-chats` job deletes the messages 
 Reports arrive in Table Editor -> `reports` (`status` = `open`). `evidence` is a copy of the reported message, ride or profile, kept even if the
 original is deleted. Set `status` to `actioned` or `dismissed` when done.
 
+## Ride photos
+
+On a project that already exists, run `supabase/migrations/009_ride_photo.sql` in the SQL Editor. Hosts can add a photo to a ride; it is kept in the `ride-photos` bucket.
+The `evidence` of a reported ride holds the photo's file name (`photo_path`), but the file itself is gone once the host changes or removes the photo.
+
 ## RideSplit
 
 On a project that already exists, run `supabase/migrations/006_ridesplit.sql` in the SQL Editor. Nothing else to set up.
