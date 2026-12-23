@@ -8,6 +8,7 @@ import { DarkTheme, SplashScreen, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
+import { ProfileProvider, useProfile } from '@/lib/profile';
 import { SessionProvider, useSession } from '@/lib/session';
 
 SplashScreen.preventAutoHideAsync();
@@ -35,7 +36,9 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={theme}>
       <SessionProvider>
-        <Screens />
+        <ProfileProvider>
+          <Screens />
+        </ProfileProvider>
       </SessionProvider>
       <StatusBar style="light" />
     </ThemeProvider>
@@ -44,12 +47,22 @@ export default function RootLayout() {
 
 function Screens() {
   const signedIn = useSession() !== null;
+  const { profile } = useProfile();
+  // The one place that decides where a rider belongs. Every closed screen sends them there.
+  const start = !signedIn ? 'sign-in' : !profile ? 'profile-loading' : !profile.is_complete ? 'profile-setup' : 'index';
   return (
     <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
-      <Stack.Protected guard={signedIn}>
+      <Stack.Protected guard={start === 'index'} redirectTo={start}>
         <Stack.Screen name="index" />
+        <Stack.Screen name="edit-profile" options={{ animation: 'slide_from_right' }} />
       </Stack.Protected>
-      <Stack.Protected guard={!signedIn}>
+      <Stack.Protected guard={start === 'profile-setup'} redirectTo={start}>
+        <Stack.Screen name="profile-setup" />
+      </Stack.Protected>
+      <Stack.Protected guard={start === 'profile-loading'} redirectTo={start}>
+        <Stack.Screen name="profile-loading" />
+      </Stack.Protected>
+      <Stack.Protected guard={start === 'sign-in'} redirectTo={start}>
         <Stack.Screen name="sign-in" />
       </Stack.Protected>
       <Stack.Screen name="auth-callback" />

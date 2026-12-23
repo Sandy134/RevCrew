@@ -35,6 +35,30 @@
       "expo-router",
       "expo-sqlite",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "RevCrew uses the photo you pick as your profile picture.",
+          "cameraPermission": false,
+          "microphonePermission": false,
+          "dark": {
+            "colors": {
+              "cropToolbarColor": "#0D0F12",
+              "cropToolbarIconColor": "#F8FAFC",
+              "cropToolbarActionTextColor": "#FF5A1F",
+              "cropBackButtonIconColor": "#F8FAFC",
+              "cropBackgroundColor": "#0D0F12"
+            }
+          },
+          "colors": {
+            "cropToolbarColor": "#0D0F12",
+            "cropToolbarIconColor": "#F8FAFC",
+            "cropToolbarActionTextColor": "#FF5A1F",
+            "cropBackButtonIconColor": "#F8FAFC",
+            "cropBackgroundColor": "#0D0F12"
+          }
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#0D0F12",

@@ -29,14 +29,14 @@
 
 ### Version 1 (current release): Modules 1 to 4, then the Release Module
 
-- [ ] **Module 1: Intro Animation, Google Login & Rider Profile**
+- [x] **Module 1: Intro Animation, Google Login & Rider Profile**
   - [x] **1.1 Intro Animation** — Cinematic intro shown only on the first launch after install: ADV bike rides in from the left through snowy mountains -> stops at the center -> rider blips the throttle (sound + haptics) -> "Hello Rider" -> rides off right. Built with `@shopify/react-native-skia` in `mobile/src/components/intro`; the artwork is rendered with Blender from `mobile/scripts/intro-art`, and the engine sound comes from `mobile/scripts/make_engine_sound.py`.
   - [x] **1.2 Google Sign-In** — Google Sign-In only, via Supabase Auth. Uses Android's native account sheet (`react-native-nitro-google-signin`); the browser flow is only for testing on the PC. The session is remembered, so the rider is not asked to log in every time the app opens.
-  - [ ] **1.3 Rider Profile** — Profile setup & edit (Name, Nickname, Bike Model, Experience in km, Age, Gender, Rider Type: `Tourer`, `Off-roader`, `City/Commuter`, `Sport/Track`).
+  - [x] **1.3 Rider Profile** — Profile setup & edit (Photo, Name, Nickname, Bike brand & model picked from `mobile/src/lib/bikes.ts`, Experience in km, Age, Gender, Rider Type: `Tourer`, `Off-roader`, `City/Commuter`, `Sport/Track`).
 - [ ] **Module 2: Ride Rooms, Nearby Push Alerts & Realtime Chat**
   - [ ] **2.1 Create Ride Post** — Title, Start/Destination coordinates (able to select directly from maps), Date/Time, Max Riders, Ride Type.
   - [ ] **2.2 Nearby Push Alerts** — FastAPI + PostGIS query to send Expo Push Notifications ("Wanna join a ride?") to riders within radius.
-  - [ ] **2.3 Ride Room & Realtime Chat** — Ride Room hub with Supabase Realtime group chat and member list. Must include **Report** (message, ride, user) and **Block User**, which Google Play requires for apps with user chat; the `reports` and block tables are already in `schema.sql`.
+  - [ ] **2.3 Ride Room & Realtime Chat** — Ride Room hub with Supabase Realtime group chat and member list. Must include **Report** (message, ride, user) and **Block User**, which Google Play requires for apps with user chat; the `reports` and block tables are already in `schema.sql`. Show the **founder badge** (`FounderBadge`, from `profiles.is_founder`) next to the founder's name in the member list and chat, and a **rider compatibility badge** (approved) that compares riding style and experience.
 - [ ] **Module 3: RideSplit Expense Manager** (single module, no sub-modules) — Add shared expenses inside a Ride Room (Fuel, Food, Tolls, Stay), select participants, calculate net balances ("Who owes whom") via FastAPI/client logic, and mark settlements paid.
 - [ ] **Module 4: AI Itinerary Generator** (single module, no sub-modules) — Prompt screen inside/linked to Ride Room -> FastAPI checks `ai_credits_remaining` -> calls OpenRouter -> returns structured day-by-day stops, distance, and fuel/food halts -> attaches directly to the Ride Room. Must include a **Report** button on AI-generated itineraries (Google Play's AI-generated content policy).
 - [ ] **Release Module: Play Store Compliance & Launch** (single module, built last in version 1) — Re-check Google Play's current policies first, as they change. Then:

@@ -11,6 +11,7 @@ module.exports = {
         rev: '#FF5A1F', // primary accent
         crisp: '#F8FAFC', // main text
         muted: '#94A3B8', // secondary text
+        founder: '#FFC83D', // only for the founder badge
       },
       // Loaded in src/app/_layout.tsx. The weight is part of the font, so don't add font-bold etc.
       fontFamily: {

@@ -56,6 +56,8 @@ create table public.profiles (
   gender         public.gender,
   rider_type     public.rider_type,
   avatar_url     text,
+  -- Shows the founder badge. Not in the update grant, so it can only be set from the dashboard.
+  is_founder     boolean not null default false,
   -- Lets the app decide between "profile setup" and "home" after login.
   is_complete    boolean generated always as (
                    full_name is not null and nickname is not null and bike_model is not null

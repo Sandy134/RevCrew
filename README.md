@@ -6,7 +6,7 @@ One-stop bikers app: ride rooms, expense splitting, AI itineraries, live group G
 | --- | --- |
 | `mobile/` | Expo (TypeScript) app: Expo Router + NativeWind |
 | `backend/` | FastAPI service: push alerts and AI itineraries |
-| `supabase/` | `schema.sql`: tables, PostGIS functions, RLS, storage buckets |
+| `supabase/` | `schema.sql`: tables, PostGIS functions, RLS, storage buckets. `migrations/`: changes to run on a project that already exists |
 
 ## Run it (Windows)
 
