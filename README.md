@@ -77,6 +77,10 @@ Every night at 2:00 am (India), the `delete-old-chats` job deletes the messages 
 Reports arrive in Table Editor -> `reports` (`status` = `open`). `evidence` is a copy of the reported message, ride or profile, kept even if the
 original is deleted. Set `status` to `actioned` or `dismissed` when done.
 
+## RideSplit
+
+On a project that already exists, run `supabase/migrations/006_ridesplit.sql` in the SQL Editor. Nothing else to set up.
+
 ## Checks
 
 ```powershell

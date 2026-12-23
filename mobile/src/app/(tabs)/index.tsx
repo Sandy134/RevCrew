@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-
 import { AlertsPrompt } from '@/components/alerts/alerts-prompt';
 import { RideCard } from '@/components/rides/ride-card';
 import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
 import { TabPage } from '@/components/ui/tab-page';
 import { fetchAlertSettings } from '@/lib/alerts';
 import { pushPermission } from '@/lib/push';
@@ -45,6 +46,7 @@ function Home({ userId }: { userId: string }) {
                 <RideLink key={ride.id} ride={ride} userId={userId} />
               ))}
             </Section>
+            <PastRidesLink />
             <Section title="Rides to join" empty="No open rides from other riders right now. Pull down to check again.">
               {data.open.map((ride) => (
                 <RideLink key={ride.id} ride={ride} userId={userId} />
@@ -71,6 +73,21 @@ function Section({ title, empty, children }: { title: string; empty: string; chi
       </Text>
       {children.length > 0 ? children : <Text className="rounded-3xl bg-surface p-5 font-body text-base text-slate-300">{empty}</Text>}
     </View>
+  );
+}
+
+function PastRidesLink() {
+  return (
+    <Pressable accessibilityRole="button" onPress={() => router.push('/past-rides')} className="flex-row items-center rounded-3xl bg-surface p-4 active:opacity-70">
+      <View className="h-12 w-12 items-center justify-center rounded-2xl bg-[#242A33]">
+        <Icon source={require('../../../assets/images/icons/clock.svg')} size={26} color="#FF5A1F" />
+      </View>
+      <View className="mx-4 flex-1">
+        <Text className="font-strong text-lg text-crisp">Past rides</Text>
+        <Text className="font-body text-sm text-slate-300">See old rides and settle their expenses</Text>
+      </View>
+      <Icon source={require('../../../assets/images/icons/forward.svg')} color="#94A3B8" />
+    </Pressable>
   );
 }
 

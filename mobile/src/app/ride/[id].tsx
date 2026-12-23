@@ -1,7 +1,7 @@
 import { notificationAsync, NotificationFeedbackType } from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,16 +10,19 @@ import { RideCard } from '@/components/rides/ride-card';
 import { Chat, ChatMessage } from '@/components/room/chat';
 import { CrewList, nameOf } from '@/components/room/crew-list';
 import { SafetySheet, type Subject } from '@/components/room/safety-sheet';
+import { SplitTab } from '@/components/room/split';
 import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Segments } from '@/components/ui/segments';
 import { chatClosesAt, type Sender } from '@/lib/chat';
+import { confirm } from '@/lib/confirm';
 import { useLive } from '@/lib/live';
 import { cancelRide, explain, fetchRoom, isInCrew, isOver, joinRide, leaveRide, pathOf, removeRider, toRideDraft, type CrewMember, type Ride, type Room } from '@/lib/rides';
 import { decodeLine } from '@/lib/roads';
 import { fetchBlocked } from '@/lib/safety';
 import { useSession } from '@/lib/session';
+import { fetchSplit, formatMoney, netOf, type Split } from '@/lib/split';
 import { useFresh } from '@/lib/use-fresh';
 
 const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
@@ -27,17 +30,18 @@ const goHome = () => router.dismissTo('/');
 
 const JOINED_MS = 2200;
 
-type Tab = 'chat' | 'crew' | 'ride';
+type Tab = 'chat' | 'split' | 'crew' | 'ride';
+const CREW_ONLY: Tab[] = ['chat', 'split'];
 
-/** The Ride Room: chat, crew and plan for riders who are in, crew and plan for everyone else. */
+/** The Ride Room: chat, expenses, crew and plan for riders who are in, crew and plan for everyone else. */
 export default function RideScreen() {
   const insets = useSafeAreaInsets();
-  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
+  const { id, tab } = useLocalSearchParams<{ id: string; tab?: Tab }>();
   const userId = useSession()?.user.id;
   const [justJoined, setJustJoined] = useState(false);
   const load = useCallback(async () => {
-    const [room, blocked] = await Promise.all([fetchRoom(id), fetchBlocked()]);
-    return { room, blocked: blocked.map(({ blocked_id }) => blocked_id) };
+    const [room, blocked, split] = await Promise.all([fetchRoom(id), fetchBlocked(), fetchSplit(id)]);
+    return { room, split, blocked: blocked.map(({ blocked_id }) => blocked_id) };
   }, [id]);
   const { data, failed, refreshing, refresh, reload } = useFresh(load);
   const room = data?.room;
@@ -47,7 +51,7 @@ export default function RideScreen() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <View className="w-full max-w-[480px] flex-1 self-center" style={{ paddingTop: insets.top + 16 }}>
           {data && room && userId ? (
-            <RideRoom room={room} userId={userId} blocked={data.blocked} opensChat={tab === 'chat'} onRefresh={reload} onJoined={() => setJustJoined(true)} />
+            <RideRoom room={room} split={data.split} userId={userId} blocked={data.blocked} opens={tab} onRefresh={reload} onJoined={() => setJustJoined(true)} />
           ) : (
             <>
               <Header title="Ride" />
@@ -92,19 +96,19 @@ function Header({ title, onReport }: { title: string; onReport?: () => void }) {
   );
 }
 
-type RoomProps = { room: Room; userId: string; blocked: string[]; opensChat: boolean; onRefresh: () => void; onJoined: () => void };
+type RoomProps = { room: Room; split: Split; userId: string; blocked: string[]; opens?: Tab; onRefresh: () => void; onJoined: () => void };
 
-function RideRoom({ room, userId, blocked, opensChat, onRefresh, onJoined }: RoomProps) {
+function RideRoom({ room, split, userId, blocked, opens = 'ride', onRefresh, onJoined }: RoomProps) {
   const joined = isInCrew(room, userId);
-  const [chosen, setTab] = useState<Tab>(opensChat ? 'chat' : 'ride');
-  const tab = chosen === 'chat' && !joined ? 'ride' : chosen; // also when the host just removed this rider
+  const [chosen, setTab] = useState<Tab>(opens);
+  const tab = CREW_ONLY.includes(chosen) && !joined ? 'ride' : chosen; // also when the host just removed this rider
   const [subject, setSubject] = useState<Subject | null>(null);
   const hosting = room.host_id === userId;
   const closesAt = chatClosesAt(room);
   const [openedAt] = useState(() => new Date());
   const closed = closesAt <= openedAt;
 
-  // Riders joining and leaving, and the host changing or cancelling the ride.
+  // Riders joining and leaving, and the host changing or cancelling the ride. Expenses and payments change the ride too.
   useLive(
     `ride:${room.id}`,
     [
@@ -132,8 +136,11 @@ function RideRoom({ room, userId, blocked, opensChat, onRefresh, onJoined }: Roo
 
   const removable = hosting && subject?.target !== 'ride' && room.crew.some(({ user_id, role }) => user_id === subject?.rider.id && role === 'member');
 
+  const net = netOf(split);
+  const openBalance = (net.get(subject?.rider.id ?? '') ?? 0) !== 0;
+
   const tabs: { value: Tab; label: string }[] = [
-    { value: 'crew', label: `Crew (${room.crew.length})` },
+    { value: 'crew', label: 'Crew' },
     { value: 'ride', label: 'Ride' },
   ];
   return (
@@ -143,7 +150,7 @@ function RideRoom({ room, userId, blocked, opensChat, onRefresh, onJoined }: Roo
         onReport={hosting ? undefined : () => setSubject({ target: 'ride', id: room.id, rider: { id: room.host_id, name: room.host?.nickname ?? 'the host' } })}
       />
       <View className="px-6 pb-2">
-        <Segments options={joined ? [{ value: 'chat', label: 'Chat' }, ...tabs] : tabs} value={tab} onChange={setTab} />
+        <Segments options={joined ? [{ value: 'chat', label: 'Chat' }, { value: 'split', label: 'Split' }, ...tabs] : tabs} value={tab} onChange={setTab} />
       </View>
       {joined && closed && tab === 'chat' && <ChatMessage title="This chat is closed" about="Messages are deleted 7 days after a ride ends." />}
       {joined && !closed && (
@@ -158,14 +165,26 @@ function RideRoom({ room, userId, blocked, opensChat, onRefresh, onJoined }: Roo
           onOpenRider={openSender}
         />
       )}
+      {tab === 'split' && (
+        <SplitTab
+          room={room}
+          split={split}
+          userId={userId}
+          onChange={onRefresh}
+          onReport={({ id, amount, description, created_by }, name) =>
+            setSubject({ target: 'expense', id, body: [formatMoney(amount), description].filter(Boolean).join(' · '), rider: { id: created_by, name } })
+          }
+        />
+      )}
       {tab === 'crew' && <CrewList room={room} userId={userId} blocked={blocked} onOpen={openMember} />}
-      {tab === 'ride' && <RideDetails ride={room} userId={userId} onJoined={onJoined} />}
+      {tab === 'ride' && <RideDetails ride={room} userId={userId} net={net.get(userId) ?? 0} onJoined={onJoined} />}
       {subject && (
         <SafetySheet
           subject={subject}
           you={subject.rider.id === userId}
           blocked={blocked.includes(subject.rider.id)}
           onRemove={removable ? () => removeRider(room.id, subject.rider.id) : undefined}
+          openBalance={openBalance}
           onClose={() => setSubject(null)}
           onChange={onRefresh}
         />
@@ -203,7 +222,7 @@ function Joined({ title }: { title: string }) {
   );
 }
 
-function RideDetails({ ride, userId, onJoined }: { ride: Ride; userId: string; onJoined: () => void }) {
+function RideDetails({ ride, userId, net, onJoined }: { ride: Ride; userId: string; /** What this rider is owed, or owes if it is negative. */ net: number; onJoined: () => void }) {
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -233,6 +252,11 @@ function RideDetails({ ride, userId, onJoined }: { ride: Ride; userId: string; o
     }
   };
 
+  const leaving =
+    net === 0
+      ? 'Someone else can take your spot.'
+      : `${net > 0 ? `The crew still owes you ${formatMoney(net)}` : `You still owe ${formatMoney(net)}`}. Settle up first: once you leave, you can’t see the expenses any more.`;
+
   const cancel = () => act(() => cancelRide(ride.id), 'Couldn’t cancel the ride.', goBack);
   const leave = () => act(() => leaveRide(ride.id, userId), 'Couldn’t leave the ride.', goBack);
   const join = () => act(() => joinRide(ride.id), 'Couldn’t join the ride.', onJoined);
@@ -261,19 +285,10 @@ function RideDetails({ ride, userId, onJoined }: { ride: Ride; userId: string; o
           </>
         )}
         {!hosting && joined && (
-          <Button label="Leave ride" kind="quiet" busy={busy} onPress={() => confirm('Leave this ride?', 'Someone else can take your spot.', 'Stay', 'Leave', leave)} />
+          <Button label="Leave ride" kind="quiet" busy={busy} onPress={() => confirm('Leave this ride?', leaving, 'Stay', 'Leave', leave)} />
         )}
         {open && !joined && !started && <Button label={full ? 'This ride is full' : 'Join ride'} busy={busy} disabled={full} onPress={join} />}
       </View>
     </>
   );
-}
-
-function confirm(title: string, about: string, no: string, yes: string, action: () => void) {
-  // Alert has no buttons in browsers, which are only used for testing.
-  if (process.env.EXPO_OS === 'web') return action();
-  Alert.alert(title, about, [
-    { text: no, style: 'cancel' },
-    { text: yes, style: 'destructive', onPress: action },
-  ]);
 }

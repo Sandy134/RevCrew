@@ -21,7 +21,7 @@ import { MatchBadge } from './match-badge';
 /** What was tapped, and who is behind it. */
 export type Subject = { rider: { id: string; name: string } } & (
   | { target: 'ride'; id: string }
-  | { target: 'ride_message'; id: string; body: string }
+  | { target: 'ride_message' | 'expense'; id: string; body: string }
   | { target: 'user'; id: string; member: CrewMember }
 );
 
@@ -31,15 +31,17 @@ type Props = {
   blocked: boolean;
   /** Takes this rider out of the ride. Only for the host. */
   onRemove?: () => Promise<void>;
+  /** They owe the crew money, or the other way round. */
+  openBalance: boolean;
   onClose: () => void;
   /** After blocking, unblocking or removing. */
   onChange: () => void;
 };
 
-const REPORT_TITLES = { ride: 'Report this ride', ride_message: 'Report this message', user: 'Report this rider' };
+const REPORT_TITLES = { ride: 'Report this ride', ride_message: 'Report this message', expense: 'Report this expense', user: 'Report this rider' };
 
-/** A rider's card or a message, with the ways to report it and block whoever is behind it. */
-export function SafetySheet({ subject, you, blocked, onRemove, onClose, onChange }: Props) {
+/** A rider's card, a message or an expense, with the ways to report it and block whoever is behind it. */
+export function SafetySheet({ subject, you, blocked, onRemove, openBalance, onClose, onChange }: Props) {
   const [step, setStep] = useState<'menu' | 'report' | 'block' | 'remove' | 'reported'>(subject.target === 'ride' ? 'report' : 'menu');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -82,7 +84,7 @@ export function SafetySheet({ subject, you, blocked, onRemove, onClose, onChange
       {step === 'menu' && (
         <>
           {subject.target === 'user' && <RiderDetails member={subject.member} you={you} />}
-          {subject.target === 'ride_message' && (
+          {(subject.target === 'ride_message' || subject.target === 'expense') && (
             <View className="rounded-2xl bg-asphalt p-4">
               <Text className="font-strong text-sm text-orange-300">{name}</Text>
               <Text className="mt-1 font-body text-base text-crisp" numberOfLines={4}>
@@ -126,7 +128,7 @@ export function SafetySheet({ subject, you, blocked, onRemove, onClose, onChange
         <>
           <Title
             text={`Remove ${name}?`}
-            about={`${name} leaves your ride and its chat, and the spot opens up again. ${blocked ? 'You blocked this rider, so they can’t come back.' : 'To stop them from joining again, block them as well.'}`}
+            about={`${name} leaves your ride and its chat, and the spot opens up again. ${openBalance ? `${name} isn’t settled up yet and won’t see the expenses any more. ` : ''}${blocked ? 'You blocked this rider, so they can’t come back.' : 'To stop them from joining again, block them as well.'}`}
           />
           <Problem text={problem} />
           <View className="mt-6 gap-3">

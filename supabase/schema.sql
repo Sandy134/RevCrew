@@ -35,7 +35,7 @@ create type public.expense_category as enum ('fuel', 'food', 'tolls', 'stay', 'o
 create type public.listing_category as enum ('helmet', 'riding_gear', 'luggage', 'parts', 'accessories', 'other');
 create type public.listing_condition as enum ('new', 'like_new', 'good', 'fair');
 create type public.listing_status as enum ('active', 'sold', 'removed');
-create type public.report_target as enum ('listing', 'user', 'ride', 'ride_message', 'listing_message');
+create type public.report_target as enum ('listing', 'user', 'ride', 'ride_message', 'listing_message', 'expense');
 create type public.report_reason as enum ('spam', 'scam', 'prohibited_item', 'harassment', 'inappropriate', 'other');
 create type public.report_status as enum ('open', 'reviewed', 'actioned', 'dismissed');
 
@@ -340,6 +340,18 @@ returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.rides where id = p_ride_id and status = 'active');
 $$;
 
+-- What a rider is owed in a ride. Negative = they owe money.
+create function private.ride_net(p_ride_id uuid, p_user_id uuid)
+returns numeric language sql stable set search_path = '' as $$
+  select coalesce((select sum(e.amount) from public.expenses e where e.ride_id = p_ride_id and e.paid_by = p_user_id), 0)
+    - coalesce((
+        select sum(s.share) from public.expense_splits s join public.expenses e on e.id = s.expense_id
+        where e.ride_id = p_ride_id and s.user_id = p_user_id
+      ), 0)
+    + coalesce((select sum(t.amount) from public.settlements t where t.ride_id = p_ride_id and t.from_user = p_user_id), 0)
+    - coalesce((select sum(t.amount) from public.settlements t where t.ride_id = p_ride_id and t.to_user = p_user_id), 0);
+$$;
+
 -- True if either rider has blocked the other.
 create function private.is_blocked_with(p_other uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
@@ -421,15 +433,20 @@ create trigger rides_add_host after insert on public.rides
   for each row execute function private.add_host_as_member();
 
 -- Realtime can't tell one ride's crew that somebody left or was removed, but it does tell them the ride changed.
+-- New and deleted expenses and payments reach the crew the same way.
 create function private.touch_ride()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-  update public.rides set updated_at = now() where id = old.ride_id;
+  update public.rides set updated_at = now() where id = coalesce(new.ride_id, old.ride_id);
   return null;
 end;
 $$;
 
 create trigger ride_members_touch_ride after delete on public.ride_members
+  for each row execute function private.touch_ride();
+create trigger expenses_touch_ride after insert or delete on public.expenses
+  for each row execute function private.touch_ride();
+create trigger settlements_touch_ride after insert or delete on public.settlements
   for each row execute function private.touch_ride();
 
 -- Asks the ride-alert Edge Function to tell riders nearby. Runs in the background after the ride is saved, and a
@@ -493,6 +510,7 @@ returns trigger language plpgsql set search_path = '' as $$
 begin
   new.evidence := case new.target_type
     when 'ride_message' then (select to_jsonb(m) from public.ride_messages m where m.id = new.target_id)
+    when 'expense' then (select to_jsonb(e) from public.expenses e where e.id = new.target_id)
     when 'ride' then (
       select jsonb_build_object('host_id', r.host_id, 'title', r.title, 'description', r.description)
       from public.rides r where r.id = new.target_id
@@ -573,77 +591,67 @@ language sql stable set search_path = '' as $$
   limit 100;
 $$;
 
--- Saves an expense and its splits together. Omit p_shares for an equal split;
--- leftover paise go to the first participants so the shares always add up.
+-- Saves an expense and its splits together. The app works out the shares, also for an equal split, so that
+-- riders get exactly what they saw. It picks the id too: sending again after a lost answer can't add it twice.
 create function public.add_expense(
-  p_ride_id       uuid,
-  p_paid_by       uuid,
-  p_category      public.expense_category,
-  p_amount        numeric,
-  p_participants  uuid[],
-  p_description   text default null,
-  p_shares        numeric[] default null
+  p_id           uuid,
+  p_ride_id      uuid,
+  p_paid_by      uuid,
+  p_category     public.expense_category,
+  p_amount       numeric,
+  p_riders       uuid[],
+  p_shares       numeric[],
+  p_description  text default null
 )
-returns uuid language plpgsql security definer set search_path = '' as $$
-declare
-  v_id      uuid;
-  v_amount  numeric := round(p_amount, 2);
-  v_count   integer := cardinality(p_participants);
-  v_base    numeric;
-  v_extra   integer;
+returns void language plpgsql security definer set search_path = '' as $$
 begin
   if not private.is_ride_member(p_ride_id) then
-    raise exception 'You are not in this ride' using errcode = '42501';
+    raise exception 'You are not in this ride' using errcode = 'P0001';
   end if;
-  if coalesce(v_count, 0) = 0 then
-    raise exception 'Pick at least one participant' using errcode = 'P0001';
+  if exists (select 1 from public.expenses where id = p_id and created_by = auth.uid()) then
+    return;
   end if;
   if not private.user_in_ride(p_ride_id, p_paid_by)
-     or exists (select 1 from unnest(p_participants) u where not private.user_in_ride(p_ride_id, u)) then
-    raise exception 'Everyone in the split must be in the ride' using errcode = 'P0001';
+     or exists (select 1 from unnest(p_riders) u where not private.user_in_ride(p_ride_id, u)) then
+    raise exception 'Someone in this split has left the ride' using errcode = 'P0001';
   end if;
-  if p_shares is not null
-     and (cardinality(p_shares) <> v_count
-          or (select sum(round(s, 2)) from unnest(p_shares) s) is distinct from v_amount) then
-    raise exception 'Shares must add up to the total' using errcode = 'P0001';
+  if cardinality(p_shares) is distinct from cardinality(p_riders)
+     or (select sum(round(s, 2)) from unnest(p_shares) s) is distinct from round(p_amount, 2) then
+    raise exception 'The shares have to add up to the total' using errcode = 'P0001';
   end if;
 
-  insert into public.expenses (ride_id, paid_by, created_by, category, description, amount)
-  values (p_ride_id, p_paid_by, auth.uid(), p_category, p_description, v_amount)
-  returning id into v_id;
-
-  v_base  := trunc(v_amount / v_count, 2);
-  v_extra := ((v_amount - v_base * v_count) * 100)::integer;
-
+  insert into public.expenses (id, ride_id, paid_by, created_by, category, description, amount)
+  values (p_id, p_ride_id, p_paid_by, auth.uid(), p_category, nullif(btrim(p_description), ''), round(p_amount, 2));
   insert into public.expense_splits (expense_id, user_id, share)
-  select v_id, p.user_id,
-         case when p_shares is not null then round(p_shares[p.n], 2)
-              else v_base + case when p.n <= v_extra then 0.01 else 0 end
-         end
-  from unnest(p_participants) with ordinality as p (user_id, n);
-
-  return v_id;
+  select p_id, s.rider, round(s.share, 2) from unnest(p_riders, p_shares) as s (rider, share);
 end;
 $$;
 
--- Net position per rider: positive = is owed money, negative = owes money.
-create function public.ride_balances(p_ride_id uuid)
-returns table (user_id uuid, net numeric)
-language sql stable set search_path = '' as $$
-  select t.user_id, sum(t.delta)
-  from (
-    select e.paid_by as user_id, e.amount as delta
-      from public.expenses e where e.ride_id = p_ride_id
-    union all
-    select s.user_id, -s.share
-      from public.expense_splits s join public.expenses e on e.id = s.expense_id
-      where e.ride_id = p_ride_id
-    union all
-    select st.from_user, st.amount from public.settlements st where st.ride_id = p_ride_id
-    union all
-    select st.to_user, -st.amount from public.settlements st where st.ride_id = p_ride_id
-  ) t
-  group by t.user_id;
+-- Records that one rider paid another back. Only for one of the two, and never more than is owed, so that both
+-- of them marking the same payment can't count it twice.
+create function public.settle_up(p_id uuid, p_ride_id uuid, p_from uuid, p_to uuid, p_amount numeric)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not private.is_ride_member(p_ride_id) or auth.uid() not in (p_from, p_to) then
+    raise exception 'Only the two riders involved can mark this as paid' using errcode = 'P0001';
+  end if;
+  perform 1 from public.rides where id = p_ride_id for update; -- one at a time
+  if exists (select 1 from public.settlements where id = p_id and created_by = auth.uid()) then
+    return;
+  end if;
+  if private.ride_net(p_ride_id, p_from) > -p_amount or private.ride_net(p_ride_id, p_to) < p_amount then
+    raise exception 'The balances just changed. Take another look' using errcode = 'P0001';
+  end if;
+  insert into public.settlements (id, ride_id, from_user, to_user, amount) values (p_id, p_ride_id, p_from, p_to, p_amount);
+end;
+$$;
+
+-- What the rider is owed (or owes, if negative) in each of their rides.
+create function public.my_balances()
+returns table (ride_id uuid, net numeric)
+language sql stable security definer set search_path = '' as $$
+  select m.ride_id, private.ride_net(m.ride_id, m.user_id)
+  from public.ride_members m where m.user_id = (select auth.uid());
 $$;
 
 -- =============================================================================
@@ -761,7 +769,6 @@ grant insert (id, ride_id, body) on public.ride_messages to authenticated;
 grant select, delete on public.expenses to authenticated;
 grant select on public.expense_splits to authenticated;
 grant select, delete on public.settlements to authenticated;
-grant insert (ride_id, from_user, to_user, amount) on public.settlements to authenticated;
 
 grant select, delete on public.itineraries to authenticated;
 
@@ -788,8 +795,9 @@ grant execute on function
   public.join_ride(uuid),
   public.register_push_token(text),
   public.nearby_rides(double precision, double precision, double precision),
-  public.add_expense(uuid, uuid, public.expense_category, numeric, uuid[], text, numeric[]),
-  public.ride_balances(uuid)
+  public.add_expense(uuid, uuid, uuid, public.expense_category, numeric, uuid[], numeric[], text),
+  public.settle_up(uuid, uuid, uuid, uuid, numeric),
+  public.my_balances()
 to authenticated;
 
 -- =============================================================================
@@ -876,18 +884,11 @@ create policy "members read splits" on public.expense_splits for select to authe
     select 1 from public.expenses e where e.id = expense_id and private.is_ride_member(e.ride_id)
   ));
 
--- settlements: only the two people involved can record or undo one
+-- settlements (inserted through settle_up): both riders can undo one, so nobody is stuck with a payment that never came
 create policy "members read settlements" on public.settlements for select to authenticated
   using (private.is_ride_member(ride_id));
-create policy "payer or payee records settlement" on public.settlements for insert to authenticated
-  with check (
-    created_by = (select auth.uid())
-    and (select auth.uid()) in (from_user, to_user)
-    and private.user_in_ride(ride_id, from_user)
-    and private.user_in_ride(ride_id, to_user)
-  );
-create policy "creator deletes settlement" on public.settlements for delete to authenticated
-  using (created_by = (select auth.uid()));
+create policy "payer or payee deletes settlement" on public.settlements for delete to authenticated
+  using ((select auth.uid()) in (from_user, to_user) and private.is_ride_member(ride_id));
 
 -- itineraries (inserted by the backend)
 create policy "read own or ride itineraries" on public.itineraries for select to authenticated

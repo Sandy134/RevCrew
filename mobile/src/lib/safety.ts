@@ -1,7 +1,7 @@
 import { withTimeout } from './request';
 import { supabase } from './supabase';
 
-export type ReportTarget = 'ride' | 'user' | 'ride_message';
+export type ReportTarget = 'ride' | 'user' | 'ride_message' | 'expense';
 export type ReportReason = 'harassment' | 'inappropriate' | 'spam' | 'scam' | 'other';
 
 export const REPORT_REASONS: { value: ReportReason; label: string }[] = [

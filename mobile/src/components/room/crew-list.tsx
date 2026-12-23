@@ -19,7 +19,7 @@ export function CrewList({ room, userId, blocked, onOpen }: Props) {
   return (
     <ScrollView className="flex-1" contentContainerStyle={{ padding: 24, paddingTop: 16, gap: 12 }} showsVerticalScrollIndicator={false}>
       <Text className="font-body text-base text-slate-300">
-        {spots === 0 ? 'The crew is full.' : `${spots} ${spots === 1 ? 'spot' : 'spots'} left.`} Match badges compare riding style and experience with yours.
+        {room.crew.length} {room.crew.length === 1 ? 'rider' : 'riders'}, {spots === 0 ? 'and the crew is full.' : `${spots} ${spots === 1 ? 'spot' : 'spots'} left.`} Match badges compare riding style and experience with yours.
       </Text>
       {room.crew.map((member) => {
         const { user_id, role, rider } = member;

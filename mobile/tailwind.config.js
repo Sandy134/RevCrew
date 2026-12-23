@@ -12,6 +12,7 @@ module.exports = {
         crisp: '#F8FAFC', // main text
         muted: '#94A3B8', // secondary text
         founder: '#FFC83D', // only for the founder badge
+        gain: '#4ADE80', // money coming to the rider
       },
       // Loaded in src/app/_layout.tsx. The weight is part of the font, so don't add font-bold etc.
       fontFamily: {

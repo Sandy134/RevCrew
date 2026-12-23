@@ -304,7 +304,7 @@ async function changeOpenRide(id: string, change: RideInfo | { status: 'cancelle
 }
 
 /** P0001 and P0002 are the messages written for riders in supabase/schema.sql. */
-const explained = (error: { code: string; message: string }) => (/^P000[12]$/.test(error.code) ? new RideError(`${error.message}.`) : error);
+export const explained = (error: { code: string; message: string }) => (/^P000[12]$/.test(error.code) ? new RideError(`${error.message}.`) : error);
 
 export const explain = (error: unknown, otherwise: string) => (error instanceof RideError ? error.message : otherwise);
 
